@@ -81,3 +81,15 @@ test('dashboard components distinguish unavailable data from a verified empty fe
   assert.match(thunder, /Thunder ETA unavailable/);
   assert.doesNotMatch(thunder, /No inbound thunder|Skies are quiet/);
 });
+
+test('satellite flashes survive API validation without pretending to have ground current or thunder timing', async (t) => {
+  const flash = { ...location, id: 'glm-test', timestamp: Date.now(), intensityKa: 0, polarity: 'unknown', multiplicity: 1, peakCurrentKa: null };
+  const bounds = { northEast: { lat: 42.8, lng: -82.9 }, southWest: { lat: 42.4, lng: -83.4 } };
+  t.mock.method(globalThis, 'fetch', async () => ({
+    ok: true, json: async () => ({ provider: 'noaa-glm', generatedAt: Date.now(), strikes: [flash], meta: fallback }),
+  }));
+  const strikes = await service.getRecentStrikes(bounds, 10);
+  assert.equal(strikes[0].polarity, 'unknown');
+  assert.equal(service.getSafetyStatus(location, strikes, config, fallback).level, 'danger');
+  assert.deepEqual(service.getThunderETAs(location, strikes), []);
+});

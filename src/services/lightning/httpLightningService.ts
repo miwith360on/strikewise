@@ -48,7 +48,7 @@ function isLightningStrike(value: unknown): value is LightningStrike {
     && Number.isFinite(value.timestamp)
     && typeof value.intensityKa === 'number'
     && Number.isFinite(value.intensityKa)
-    && (value.polarity === 'negative' || value.polarity === 'positive')
+    && (value.polarity === 'negative' || value.polarity === 'positive' || value.polarity === 'unknown')
     && typeof value.multiplicity === 'number'
     && Number.isFinite(value.multiplicity)
   );

@@ -56,8 +56,21 @@ test('GET /health returns service status payload', async () => {
 
   assert.equal(res.status, 200);
   assert.equal(res.body.service, 'strikewise-backend');
-  assert.equal(typeof res.body.activeProvider, 'string');
+  assert.equal(res.body.activeProvider, 'none');
+  assert.equal(res.body.status, 'degraded');
+  assert.equal(res.body.ok, false);
   assert.ok(Array.isArray(res.body.providers));
+});
+
+test('GET /health reports primary data only when its websocket is live', async () => {
+  const { healthRouter } = await loadRoutes();
+  const app = createTestApp(healthRouter, '/health');
+  app.locals.blitz = { getHealth: () => ({ state: 'LIVE', lastMessageAgeMs: 800 }) };
+  const res = await request(app).get('/health');
+  assert.equal(res.status, 200);
+  assert.equal(res.body.status, 'ok');
+  assert.equal(res.body.activeProvider, 'blitzortung');
+  assert.equal(res.body.dataAgeSec, 1);
 });
 
 test('GET /api/lightning validates query schema', async () => {

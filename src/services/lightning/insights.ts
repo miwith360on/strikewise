@@ -71,6 +71,7 @@ export function buildThunderETAs(location: LatLng, strikes: LightningStrike[]): 
   const recent = strikes.filter((strike) => Date.now() - strike.timestamp < ALL_CLEAR_WINDOW_MS);
 
   return recent
+    .filter((strike) => strike.polarity !== 'unknown')
     .map((strike): ThunderETAEntry => {
       const distanceKm = haversineKm(location.lat, location.lng, strike.lat, strike.lng);
       const travelTimeSec = distanceKm / SOUND_SPEED_KM_S;

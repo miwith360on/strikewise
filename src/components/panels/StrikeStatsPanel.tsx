@@ -247,7 +247,7 @@ export function StrikeStatsPanel({
                   {strikeCurrent === null ? '—' : `${Math.round(Math.abs(strikeCurrent))} kA`}
                 </span>
                 <span className="text-storm-600">
-                  {s.polarity === 'positive' ? '+CG' : '−CG'}
+                  {s.polarity === 'unknown' ? 'GLM' : s.polarity === 'positive' ? '+CG' : '−CG'}
                 </span>
               </div>
               <span className={i === 0 ? 'text-bolt-600' : 'text-storm-600'}>

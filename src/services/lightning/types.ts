@@ -18,7 +18,7 @@ export interface LightningStrike {
   timestamp: number;
   /** Peak current in kiloamperes (absolute value) */
   intensityKa: number;
-  polarity: 'negative' | 'positive';
+  polarity: 'negative' | 'positive' | 'unknown';
   /** Flash multiplicity — number of return strokes */
   multiplicity: number;
   /** Source-reported age in seconds when available (xWeather: ob.age). */
@@ -90,6 +90,7 @@ export interface LightningFeedMeta {
   source: string;
   provider: string;
   generatedAt: number;
+  observedThrough?: number;
   providerStatus?: FeedProviderStatus;
   resultState?: FeedResultState;
   cached?: boolean;

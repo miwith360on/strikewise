@@ -26,6 +26,8 @@ export interface ProviderHealth {
   lastError: string | null;
   lastErrorAt: number | null;
   lastSuccessAt: number | null;
+  observedThrough: number | null;
+  lastResult: 'observed' | 'limited' | 'estimated' | 'degraded' | null;
   totalRequests: number;
   totalErrors: number;
   lastLatencyMs: number | null;
@@ -51,6 +53,8 @@ interface ProviderEntry {
   lastError: string | null;
   lastErrorAt: number | null;
   lastSuccessAt: number | null;
+  observedThrough: number | null;
+  lastResult: 'observed' | 'limited' | 'estimated' | 'degraded' | null;
   totalRequests: number;
   totalErrors: number;
   lastLatencyMs: number | null;
@@ -65,7 +69,7 @@ function shouldFailoverFromResult(result: LightningResponse): string | null {
 
   // If a provider is degraded and returns no strikes, treat it as unavailable so
   // the registry can fail over instead of silently reporting a false all-clear.
-  if (result.strikes.length === 0) {
+  if (result.strikes.length === 0 && result.meta.observedThrough === undefined) {
     return 'Provider reported degraded status with empty strike payload';
   }
 
@@ -104,6 +108,8 @@ export class ProviderRegistry {
       lastError: null,
       lastErrorAt: null,
       lastSuccessAt: null,
+      observedThrough: null,
+      lastResult: null,
       totalRequests: 0,
       totalErrors: 0,
       lastLatencyMs: null,
@@ -143,6 +149,27 @@ export class ProviderRegistry {
           throw new Error(failoverReason);
         }
 
+        if (result.meta.providerStatus === 'degraded' && (result.meta.observedThrough !== undefined || result.strikes.length > 0)) {
+          entry.lastResult = result.meta.observedThrough === undefined ? 'degraded' : 'limited';
+          entry.observedThrough = result.meta.observedThrough ?? null;
+          entry.lastSuccessAt = Date.now();
+          entry.errorCount = 0;
+          this.activeIndex = idx;
+          return result;
+        }
+
+        if (result.meta.providerStatus === 'degraded') {
+          entry.lastResult = 'degraded';
+          entry.observedThrough = null;
+          entry.errorCount++;
+          entry.totalErrors++;
+          this.totalFailures++;
+          entry.lastError = failoverReason ?? 'Provider returned limited coverage';
+          entry.lastErrorAt = Date.now();
+          this.activeIndex = idx;
+          return result;
+        }
+
         if (attempt > 0) {
           this.totalFailovers++;
           this.lastFailoverAt = Date.now();
@@ -154,6 +181,8 @@ export class ProviderRegistry {
         // Success: reset consecutive error count, promote to active
         entry.errorCount = 0;
         entry.lastSuccessAt = Date.now();
+        entry.observedThrough = null;
+        entry.lastResult = result.meta.simulated || result.provider === 'mock' ? 'estimated' : 'observed';
         this.activeIndex = idx;
 
         return {
@@ -167,6 +196,8 @@ export class ProviderRegistry {
           },
         };
       } catch (err) {
+        entry.lastResult = 'degraded';
+        entry.observedThrough = null;
         entry.errorCount++;
         entry.totalErrors++;
         this.totalFailures++;
@@ -202,6 +233,8 @@ export class ProviderRegistry {
       lastError: entry.lastError,
       lastErrorAt: entry.lastErrorAt,
       lastSuccessAt: entry.lastSuccessAt,
+      lastResult: entry.lastResult,
+      observedThrough: entry.observedThrough,
       totalRequests: entry.totalRequests,
       totalErrors: entry.totalErrors,
       lastLatencyMs: entry.lastLatencyMs,

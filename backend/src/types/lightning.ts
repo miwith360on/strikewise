@@ -9,7 +9,7 @@ export interface LightningStrike {
   lng: number;
   timestamp: number;
   intensityKa: number;
-  polarity: 'negative' | 'positive';
+  polarity: 'negative' | 'positive' | 'unknown';
   multiplicity: number;
   ageSeconds?: number;
   strikeType?: 'cg' | 'ic' | 'unknown';
@@ -37,6 +37,7 @@ export type LightningTrend = 'approaching' | 'departing' | 'steady' | 'unknown';
 export interface LightningMeta {
   simulated: boolean;
   source: string;
+  observedThrough?: number;
   providerStatus?: LightningProviderStatus;
   resultState?: LightningResultState;
   cached?: boolean;

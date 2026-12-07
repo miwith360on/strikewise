@@ -592,7 +592,7 @@ export function LightningMap({
               <Popup>
                 <div className="font-display text-xs space-y-1">
                   <div className="font-bold text-bolt-500">
-                    ⚡ {Math.round(strike.intensityKa)} kA
+                    ⚡ {strike.polarity === 'unknown' ? 'Satellite flash' : `${Math.round(strike.intensityKa)} kA`}
                   </div>
                   <div className="text-storm-400">
                     {Math.round(dist * 10) / 10} km away
@@ -601,7 +601,7 @@ export function LightningMap({
                     {strikeTypeLabel(strike.strikeType)}
                   </div>
                   <div className="text-storm-400">
-                    {strike.polarity === 'positive' ? '+ Positive' : '− Negative'} discharge
+                    {strike.polarity === 'unknown' ? 'Polarity not measured' : strike.polarity === 'positive' ? '+ Positive discharge' : '− Negative discharge'}
                   </div>
                   <div className="text-storm-400">
                     {strikeAgeSeconds(strike)}s ago

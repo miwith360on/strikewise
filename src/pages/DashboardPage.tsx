@@ -10,7 +10,7 @@ import { AlertConfigPanel } from '@/components/panels/AlertConfigPanel';
 import { StrikeStatsPanel } from '@/components/panels/StrikeStatsPanel';
 import { Header } from '@/components/layout/Header';
 import { BellIcon, ChevronDownIcon } from '@/components/ui/Icons';
-import type { AlertConfig, LightningStrike, SafetyStatus } from '@/services/lightning/types';
+import type { AlertConfig, LightningFeedMeta, LightningStrike, SafetyStatus } from '@/services/lightning/types';
 import type { NwsAlert } from '@/hooks/useNwsAlerts';
 
 const MAX_DANGER_RADIUS_KM = 20;
@@ -155,7 +155,7 @@ function DataConfidenceBanner({
   feedMeta,
 }: {
   gpsError: string | null;
-  feedMeta: { provider?: string; simulated?: boolean; providerStatus?: string; cached?: boolean; cacheAgeSeconds?: number | null } | null;
+  feedMeta: LightningFeedMeta | null;
 }) {
   const notes: string[] = [];
 
@@ -168,7 +168,11 @@ function DataConfidenceBanner({
     if (feedMeta?.simulated && feedMeta.provider !== 'mock') {
       notes.push('Live strikes are unavailable. Dots on the map are forecast estimates, not real strikes.');
     }
-    if (feedMeta?.providerStatus === 'degraded') {
+    if (feedMeta?.provider === 'noaa-glm') {
+      notes.push(feedMeta.observedThrough
+        ? 'NOAA satellite backup: limited recent flashes only. No all-clear or ground-strike measurements.'
+        : 'Primary lightning feed unavailable. No fresh NOAA satellite data either.');
+    } else if (feedMeta?.providerStatus === 'degraded') {
       notes.push('Primary live provider is degraded. Fallback source is being used.');
     }
   }

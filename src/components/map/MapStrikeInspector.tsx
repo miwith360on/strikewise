@@ -65,7 +65,7 @@ export function MapStrikeInspector({ strike, monitored, onClose }: MapStrikeInsp
 
   const distanceKm = haversineKm(monitored.lat, monitored.lng, strike.lat, strike.lng);
   const signedAmp = signedPeakAmp(strike);
-  const ampLabel = `${signedAmp >= 0 ? '+' : ''}${Math.round(signedAmp)} kA`;
+  const ampLabel = strike.polarity === 'unknown' ? 'Satellite flash' : `${signedAmp >= 0 ? '+' : ''}${Math.round(signedAmp)} kA`;
 
   return (
     <div className="glass-card border border-bolt-500/20 shadow-bolt px-4 py-3 rounded-2xl w-full max-w-sm">
@@ -95,7 +95,7 @@ export function MapStrikeInspector({ strike, monitored, onClose }: MapStrikeInsp
         </div>
         <div className="rounded-xl bg-storm-800/70 px-3 py-2">
           <div className="text-storm-500 uppercase tracking-widest">Thunder ETA</div>
-          <div className="mt-1 text-storm-100 text-sm">{formatETA(distanceKm, strike.timestamp)}</div>
+          <div className="mt-1 text-storm-100 text-sm">{strike.polarity === 'unknown' ? '—' : formatETA(distanceKm, strike.timestamp)}</div>
         </div>
         <div className="rounded-xl bg-storm-800/70 px-3 py-2">
           <div className="text-storm-500 uppercase tracking-widest">Polarity</div>

@@ -20,6 +20,8 @@ function buildProviderChain(): { name: string; provider: LightningProvider }[] {
     // Real-time community feed
     chain.push({ name: 'blitzortung', provider: new BlitzortungProvider() });
 
+    chain.push({ name: 'noaa-glm', provider: new NoaaGlmProvider() });
+
     // Modelled fallback (no API key required)
     chain.push({ name: 'open-meteo', provider: new OpenMeteoProvider() });
 
