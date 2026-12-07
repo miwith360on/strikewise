@@ -3,17 +3,18 @@ import type { SafetyLevel } from '@/services/lightning/types';
 interface BadgeProps {
   level: SafetyLevel;
   pulse?: boolean;
+  dataLimited?: boolean;
   className?: string;
 }
 
 const config: Record<SafetyLevel, { label: string; bg: string; text: string; ring: string }> = {
-  safe:    { label: 'SAFE',    bg: 'bg-strike-safe/10',   text: 'text-strike-safe',   ring: 'ring-strike-safe/30' },
+  safe:    { label: 'NONE NEARBY',    bg: 'bg-strike-safe/10',   text: 'text-strike-safe',   ring: 'ring-strike-safe/30' },
   caution: { label: 'CAUTION', bg: 'bg-strike-caution/10', text: 'text-strike-caution', ring: 'ring-strike-caution/30' },
   warning: { label: 'WARNING', bg: 'bg-strike-warning/10', text: 'text-strike-warning', ring: 'ring-strike-warning/30' },
   danger:  { label: 'DANGER',  bg: 'bg-strike-danger/10', text: 'text-strike-danger',   ring: 'ring-strike-danger/40' },
 };
 
-export function SafetyBadge({ level, pulse = false, className = '' }: BadgeProps) {
+export function SafetyBadge({ level, pulse = false, className = '', dataLimited = false }: BadgeProps) {
   const c = config[level];
   return (
     <span
@@ -22,7 +23,7 @@ export function SafetyBadge({ level, pulse = false, className = '' }: BadgeProps
       <span
         className={`w-1.5 h-1.5 rounded-full ${c.text.replace('text-', 'bg-')} ${pulse ? 'animate-pulse' : ''}`}
       />
-      {c.label}
+      {dataLimited && level === 'caution' ? 'DATA UNAVAILABLE' : c.label}
     </span>
   );
 }

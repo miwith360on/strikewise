@@ -578,7 +578,7 @@ export default function DashboardPage() {
               />
             )}
 
-            {!mobileFocusMode && <ThunderETAPanel etas={thunderETAs} />}
+            {!mobileFocusMode && <ThunderETAPanel etas={thunderETAs} dataLimited={effectiveSafetyStatus.dataLimited} />}
 
             <SafetyRadiusPanel
               status={effectiveSafetyStatus}
@@ -629,7 +629,7 @@ export default function DashboardPage() {
             </CollapsibleSection>
 
             <CollapsibleSection title="Thunder ETA" defaultOpen>
-              <ThunderETAPanel etas={thunderETAs} />
+              <ThunderETAPanel etas={thunderETAs} dataLimited={effectiveSafetyStatus.dataLimited} />
             </CollapsibleSection>
 
             <CollapsibleSection title="Strike Feed" defaultOpen={false}>

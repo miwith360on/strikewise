@@ -121,7 +121,7 @@ export function SafetyRadiusPanel({
         {/* Status hero */}
         <div className="flex items-start justify-between">
           <div>
-            <SafetyBadge level={status.level} pulse={status.level !== 'safe'} />
+            <SafetyBadge level={status.level} dataLimited={status.dataLimited} pulse={status.level !== 'safe'} />
             <p className="text-xs text-storm-400 mt-2 leading-relaxed max-w-[16ch]">
               {status.recommendation}
             </p>

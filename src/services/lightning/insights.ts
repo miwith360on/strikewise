@@ -108,12 +108,15 @@ export function buildSafetyStatus(
   const feedUnavailable = !feedMeta
     || feedMeta.provider === 'error'
     || (feedMeta.providerStatus === 'degraded' && strikes.length === 0);
+  const dataLimited = feedUnavailable || feedMeta?.providerStatus === 'degraded'
+    || feedMeta?.cached === true || feedMeta?.resultState === 'stale';
   const estimatedOnly = Boolean(feedMeta?.simulated) && feedMeta?.provider !== 'mock';
 
   if (feedUnavailable || estimatedOnly) {
     const lightningPossible = estimatedOnly && strikes.length > 0;
     return {
       level: 'caution',
+      dataLimited: true,
       closestStrikeKm: 999,
       strikeCountLast10min: 0,
       changeRate: 'steady',
@@ -171,7 +174,7 @@ export function buildSafetyStatus(
   if (closestActive <= config.dangerRadiusKm) level = 'danger';
   else if (closestActive <= config.warningRadiusKm) level = 'warning';
   else if (closestTrackedFinal <= config.cautionRadiusKm || allClearMinutesRemaining > 0) level = 'caution';
-  else level = 'safe';
+  else level = dataLimited ? 'caution' : 'safe';
 
   const recommendation = level === 'danger'
     ? 'Lightning is very close. Get inside and stay away from windows.'
@@ -180,8 +183,10 @@ export function buildSafetyStatus(
       : level === 'caution' && allClearMinutesRemaining > 0 && closestActive > config.cautionRadiusKm
         ? `Wait ${allClearMinutesRemaining} more min after the last nearby strike before going back out.`
         : level === 'caution'
-          ? 'Lightning is nearby. Stay close to shelter and keep watching conditions.'
-          : 'No nearby lightning in the last 30 minutes. Conditions look clear for now.';
+          ? dataLimited && closestTrackedFinal > config.cautionRadiusKm
+            ? 'Lightning data unavailable or delayed. If you hear thunder, go inside.'
+            : 'Lightning is nearby. Stay close to shelter and keep watching conditions.'
+          : 'No nearby lightning detected. This is not an all-clear.';
 
   const colorHex = level === 'danger'
     ? '#ff3333'
@@ -193,6 +198,7 @@ export function buildSafetyStatus(
 
   return {
     level,
+    dataLimited,
     closestStrikeKm: isFinite(closestTrackedFinal) ? roundKm(closestTrackedFinal) : 999,
     strikeCountLast10min,
     changeRate,

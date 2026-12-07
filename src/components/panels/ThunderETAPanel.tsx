@@ -4,6 +4,7 @@ import { ClockIcon } from '@/components/ui/Icons';
 
 interface ThunderETAPanelProps {
   etas: ThunderETAEntry[];
+  dataLimited?: boolean;
 }
 
 function ETARow({ entry }: { entry: ThunderETAEntry }) {
@@ -48,7 +49,7 @@ function ETARow({ entry }: { entry: ThunderETAEntry }) {
   );
 }
 
-export function ThunderETAPanel({ etas }: ThunderETAPanelProps) {
+export function ThunderETAPanel({ etas, dataLimited = false }: ThunderETAPanelProps) {
   const nearest = etas[0];
 
   return (
@@ -61,10 +62,10 @@ export function ThunderETAPanel({ etas }: ThunderETAPanelProps) {
       }
     >
       <div className="px-4 pb-4 space-y-4">
-        {etas.length === 0 ? (
+        {dataLimited || etas.length === 0 ? (
           <div className="py-7 text-center">
-            <p className="text-sm font-mono text-storm-400">No inbound thunder</p>
-            <p className="mt-1 text-xs text-storm-600">Skies are quiet</p>
+            <p className="text-sm font-mono text-storm-400">{dataLimited ? 'Thunder ETA unavailable' : 'No inbound thunder detected'}</p>
+            {dataLimited && <p className="mt-1 text-xs text-storm-400">Live lightning data is limited.</p>}
           </div>
         ) : (
           <>

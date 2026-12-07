@@ -39,13 +39,6 @@ function getFeedIndicator(
     };
   }
 
-  if (feedStatus === 'unavailable' || feedMeta?.provider === 'error') {
-    return {
-      label: 'No live provider',
-      className: 'text-[10px] font-mono text-storm-400 uppercase tracking-wider',
-    };
-  }
-
   const provider = (feedMeta?.provider ?? '').toLowerCase();
   const source = (feedMeta?.source ?? '').toLowerCase();
   const isGlmFallback = provider.includes('glm') || provider.includes('noaa') || source.includes('noaa');
@@ -54,6 +47,13 @@ function getFeedIndicator(
     return {
       label: 'GLM fallback',
       className: 'text-[10px] font-mono text-strike-warning uppercase tracking-wider',
+    };
+  }
+
+  if (feedStatus === 'unavailable' || feedMeta?.provider === 'error') {
+    return {
+      label: 'No live provider',
+      className: 'text-[10px] font-mono text-storm-400 uppercase tracking-wider',
     };
   }
 
@@ -153,7 +153,7 @@ export function Header({
 
       {/* Right: safety badge + GPS */}
       <div className="flex items-center gap-2">
-        <SafetyBadge level={status.level} pulse={status.level !== 'safe'} />
+        <SafetyBadge level={status.level} dataLimited={status.dataLimited} pulse={status.level !== 'safe'} />
         <Button
           variant="ghost"
           size="sm"

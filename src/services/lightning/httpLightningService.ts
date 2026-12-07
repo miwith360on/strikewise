@@ -238,6 +238,7 @@ export class HttpLightningService implements ILightningService {
     bounds: MapBounds,
     minutes: number,
     onStrike: (strike: LightningStrike) => void,
+    onFeedUpdate?: (meta: LightningFeedMeta | null) => void,
   ): () => void {
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout>;
@@ -247,6 +248,7 @@ export class HttpLightningService implements ILightningService {
         const seenBeforePoll = new Set(this._seenIds);
         const strikes = await this.getRecentStrikes(bounds, minutes);
         if (cancelled) return;
+        onFeedUpdate?.(this._latestMeta);
         for (const strike of strikes) {
           if (!seenBeforePoll.has(strike.id)) {
             this._seenIds.add(strike.id);
@@ -257,8 +259,10 @@ export class HttpLightningService implements ILightningService {
         const nextMs = adaptiveIntervalMs(strikes, bounds);
         timer = setTimeout(poll, nextMs);
       } catch {
-        // Network errors are non-fatal; retry at normal rate
-        if (!cancelled) timer = setTimeout(poll, MAX_POLL_INTERVAL_MS);
+        if (cancelled) return;
+        this._latestMeta = null;
+        onFeedUpdate?.(null);
+        timer = setTimeout(poll, MAX_POLL_INTERVAL_MS);
       }
     };
 
@@ -279,13 +283,7 @@ export class HttpLightningService implements ILightningService {
   ): SafetyStatus {
     const baseStatus = buildSafetyStatus(location, strikes, config, feedMeta);
 
-    if (strikes.length === 0) {
-      return {
-        ...baseStatus,
-        level: 'safe',
-        recommendation: 'No nearby strikes detected. Conditions look clear for now.',
-      };
-    }
+    if (baseStatus.dataLimited || strikes.length === 0) return baseStatus;
 
     const hasStrikeWithinRadius = strikes.some((strike) =>
       haversineKm(location.lat, location.lng, strike.lat, strike.lng) <= config.cautionRadiusKm,

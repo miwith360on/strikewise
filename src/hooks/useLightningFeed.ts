@@ -112,7 +112,8 @@ function deriveFeedStatus(meta: LightningFeedMeta | null): FeedStatus {
     return 'connecting';
   }
 
-  if (meta.provider === 'error') {
+  if (meta.provider === 'error' || meta.providerStatus === 'degraded'
+      || meta.cached || meta.resultState === 'stale' || meta.simulated) {
     return 'unavailable';
   }
 
@@ -145,7 +146,7 @@ export function useLightningFeed(): LightningFeedState {
 
     setNewestStrikeId(null);
     setIsLive(lightningServiceMode === 'demo');
-    setFeedMeta(lightningService.getLatestMeta());
+    setFeedMeta(lightningServiceMode === 'demo' ? lightningService.getLatestMeta() : null);
     setFeedStatus(lightningServiceMode === 'demo' ? 'demo' : 'connecting');
     setRiskNowcast(null);
     setFeedMessage(
@@ -213,7 +214,14 @@ export function useLightningFeed(): LightningFeedState {
 
     // Subscribe independently of the initial request so a transient startup
     // failure cannot leave the feed disconnected until the location changes.
-    unsub = lightningService.subscribeToLiveStrikes(bounds, QUERY_WINDOW_MINUTES, handleLiveStrike);
+    unsub = lightningService.subscribeToLiveStrikes(bounds, QUERY_WINDOW_MINUTES, handleLiveStrike, (meta) => {
+      if (cancelled || lightningServiceMode !== 'live') return;
+      setFeedMeta(meta);
+      const nextStatus = meta ? deriveFeedStatus(meta) : 'unavailable';
+      setIsLive(nextStatus === 'live');
+      setFeedStatus(nextStatus);
+      setFeedMessage(meta ? buildFeedMessage(meta, QUERY_WINDOW_MINUTES) : 'Lightning data unavailable; retrying');
+    });
 
     const loadInitialStrikes = async () => {
       let attempt = 0;
@@ -236,6 +244,7 @@ export function useLightningFeed(): LightningFeedState {
           if (cancelled) return;
 
           setIsLive(false);
+          setFeedMeta(null);
           setFeedStatus(lightningServiceMode === 'demo' ? 'demo' : 'connecting');
           setFeedMessage(
             lightningServiceMode === 'demo'

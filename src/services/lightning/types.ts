@@ -109,6 +109,7 @@ export interface LightningFeedMeta {
 }
 
 export interface SafetyStatus {
+  dataLimited?: boolean;
   level: SafetyLevel;
   closestStrikeKm: number;
   strikeCountLast10min: number;
@@ -159,6 +160,7 @@ export interface ILightningService {
     bounds: MapBounds,
     minutes: number,
     onStrike: (strike: LightningStrike) => void,
+    onFeedUpdate?: (meta: LightningFeedMeta | null) => void,
   ): () => void;
 
   /** Compute safety status for a location given current strikes */
