@@ -1,7 +1,7 @@
 // ─────────────────────────────────────────────────────────────────
 // Lightning Intelligence — Core Domain Types
-// Replace the mock service with a real API adapter without changing
-// the rest of the app; all consumers depend only on these types.
+// Shared by the HTTP lightning service and the rest of the app;
+// all consumers depend only on these types.
 // ─────────────────────────────────────────────────────────────────
 
 export interface LatLng {
@@ -79,7 +79,7 @@ export interface LightningRiskNowcast {
 
 // ── Safety ────────────────────────────────────────────────────────
 
-export type FeedStatus = 'connecting' | 'live' | 'unavailable' | 'demo';
+export type FeedStatus = 'connecting' | 'live' | 'unavailable';
 export type FeedProviderStatus = 'ok' | 'degraded';
 export type FeedResultState = 'active' | 'empty' | 'stale';
 export type SafetyLevel = 'safe' | 'caution' | 'warning' | 'danger';
@@ -137,8 +137,8 @@ export interface AlertConfig {
 
 /**
  * ILightningService — the contract every data adapter must implement.
- * Swap MockLightningService for a real API class (Vaisala, Blitzortung,
- * Tomorrow.io, etc.) without touching any component.
+ * HttpLightningService implements it today; another provider class can
+ * replace it without touching any component.
  */
 export interface ILightningService {
   /** Fetch strikes within the given bounds from the last `minutes` minutes */

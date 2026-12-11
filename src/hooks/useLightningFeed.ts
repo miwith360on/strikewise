@@ -13,7 +13,6 @@ import {
   ALL_CLEAR_WINDOW_MS,
   DEFAULT_LOCATION,
   lightningService,
-  lightningServiceMode,
 } from '@/services/lightning/lightningService';
 import { haversineKm } from '@/services/lightning/geo';
 import type { MapBounds } from '@/services/lightning/types';
@@ -126,18 +125,12 @@ export function useLightningFeed(): LightningFeedState {
   const [newestStrikeId, setNewestStrikeId] = useState<string | null>(null);
   const [isLive, setIsLive] = useState(false);
   const [feedMeta, setFeedMeta] = useState<LightningFeedMeta | null>(null);
-  const [feedStatus, setFeedStatus] = useState<FeedStatus>(
-    lightningServiceMode === 'demo' ? 'demo' : 'connecting',
-  );
+  const [feedStatus, setFeedStatus] = useState<FeedStatus>('connecting');
   const [riskNowcast, setRiskNowcast] = useState<LightningRiskNowcast | null>(null);
-  const [feedMessage, setFeedMessage] = useState(
-    lightningServiceMode === 'demo'
-      ? 'Demo feed only'
-      : 'Connecting to live lightning feed',
-  );
+  const [feedMessage, setFeedMessage] = useState('Connecting to live lightning feed');
   const monitored = alertConfig.monitored;
 
-  // Connect once so the service can choose HTTP or mock mode before subscribing.
+  // Connect to the live feed for the monitored location.
   useEffect(() => {
     let cancelled = false;
     let unsub = () => {};
@@ -145,15 +138,11 @@ export function useLightningFeed(): LightningFeedState {
     const bounds = getBoundsForLocation(monitored);
 
     setNewestStrikeId(null);
-    setIsLive(lightningServiceMode === 'demo');
-    setFeedMeta(lightningServiceMode === 'demo' ? lightningService.getLatestMeta() : null);
-    setFeedStatus(lightningServiceMode === 'demo' ? 'demo' : 'connecting');
+    setIsLive(false);
+    setFeedMeta(null);
+    setFeedStatus('connecting');
     setRiskNowcast(null);
-    setFeedMessage(
-      lightningServiceMode === 'demo'
-        ? 'Demo feed only'
-        : 'Connecting to live lightning feed',
-    );
+    setFeedMessage('Connecting to live lightning feed');
 
     if (lightningService.setMonitoredPoint) {
       void lightningService.setMonitoredPoint({
@@ -165,12 +154,10 @@ export function useLightningFeed(): LightningFeedState {
     const handleLiveStrike = (strike: LightningStrike) => {
       const currentMeta = lightningService.getLatestMeta();
       setFeedMeta(currentMeta);
-      if (lightningServiceMode === 'live') {
-        const nextStatus = deriveFeedStatus(currentMeta);
-        setIsLive(nextStatus === 'live');
-        setFeedStatus(nextStatus);
-        setFeedMessage(buildFeedMessage(currentMeta, QUERY_WINDOW_MINUTES));
-      }
+      const nextStatus = deriveFeedStatus(currentMeta);
+      setIsLive(nextStatus === 'live');
+      setFeedStatus(nextStatus);
+      setFeedMessage(buildFeedMessage(currentMeta, QUERY_WINDOW_MINUTES));
 
       setStrikes((prev) => {
         if (prev.some((existing) => existing.id === strike.id)) {
@@ -215,7 +202,7 @@ export function useLightningFeed(): LightningFeedState {
     // Subscribe independently of the initial request so a transient startup
     // failure cannot leave the feed disconnected until the location changes.
     unsub = lightningService.subscribeToLiveStrikes(bounds, QUERY_WINDOW_MINUTES, handleLiveStrike, (meta) => {
-      if (cancelled || lightningServiceMode !== 'live') return;
+      if (cancelled) return;
       setFeedMeta(meta);
       const nextStatus = meta ? deriveFeedStatus(meta) : 'unavailable';
       setIsLive(nextStatus === 'live');
@@ -233,25 +220,21 @@ export function useLightningFeed(): LightningFeedState {
           setStrikes(initial);
           const latestMeta = lightningService.getLatestMeta();
           setFeedMeta(latestMeta);
-          if (lightningServiceMode === 'live') {
-            const nextStatus = deriveFeedStatus(latestMeta);
-            setIsLive(nextStatus === 'live');
-            setFeedStatus(nextStatus);
-            setFeedMessage(buildFeedMessage(latestMeta, QUERY_WINDOW_MINUTES));
-          }
+          const nextStatus = deriveFeedStatus(latestMeta);
+          setIsLive(nextStatus === 'live');
+          setFeedStatus(nextStatus);
+          setFeedMessage(buildFeedMessage(latestMeta, QUERY_WINDOW_MINUTES));
           return;
         } catch {
           if (cancelled) return;
 
           setIsLive(false);
           setFeedMeta(null);
-          setFeedStatus(lightningServiceMode === 'demo' ? 'demo' : 'connecting');
+          setFeedStatus('connecting');
           setFeedMessage(
-            lightningServiceMode === 'demo'
-              ? 'Demo feed only'
-              : attempt === 0
-                ? 'Reconnecting to live lightning feed'
-                : 'Retrying live lightning feed',
+            attempt === 0
+              ? 'Reconnecting to live lightning feed'
+              : 'Retrying live lightning feed',
           );
           const delay = INITIAL_FETCH_RETRY_DELAYS_MS[Math.min(attempt, INITIAL_FETCH_RETRY_DELAYS_MS.length - 1)];
           attempt++;
