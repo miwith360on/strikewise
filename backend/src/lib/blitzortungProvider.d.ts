@@ -30,6 +30,8 @@ export interface BlitzortungProviderOptions {
   radiusKm?: number;
   windowMs?: number;
   onStrike?: (strike: BlitzortungFeedStrike) => void;
+  /** Override the WebSocket server list (used by tests). */
+  servers?: string[];
 }
 
 export class BlitzortungProvider {
