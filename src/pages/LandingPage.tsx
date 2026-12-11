@@ -144,20 +144,12 @@ export default function LandingPage() {
             <BoltIcon className="w-4 h-4" />
             Open Dashboard
           </Button>
-          <Button
-            variant="ghost"
-            size="lg"
-            className="flex-1 transition-transform duration-200 ease-out"
-            onClick={() => navigate('/dashboard?demo=1')}
-          >
-            See Demo
-          </Button>
         </div>
 
         {/* Live indicator */}
         <div className="flex items-center gap-2 text-xs font-mono text-storm-400">
           <span className="w-2 h-2 rounded-full bg-strike-safe animate-pulse" />
-          Live preview feed · Coverage depends on provider
+          Live lightning feed · Coverage depends on provider
         </div>
       </main>
 

@@ -32,13 +32,6 @@ function getFeedIndicator(
     };
   }
 
-  if (feedStatus === 'demo') {
-    return {
-      label: 'Demo feed',
-      className: 'text-[10px] font-mono text-bolt-500 uppercase tracking-wider',
-    };
-  }
-
   const provider = (feedMeta?.provider ?? '').toLowerCase();
   const source = (feedMeta?.source ?? '').toLowerCase();
   const isGlmFallback = provider.includes('glm') || provider.includes('noaa') || source.includes('noaa');
