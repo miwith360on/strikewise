@@ -1,6 +1,8 @@
 import type { ThunderETAEntry } from '@/services/lightning/types';
 import { Card } from '@/components/ui/Card';
 import { ClockIcon } from '@/components/ui/Icons';
+import { useUnits } from '@/services/settings/preferences';
+import { formatDistance } from '@/services/lightning/units';
 
 interface ThunderETAPanelProps {
   etas: ThunderETAEntry[];
@@ -8,6 +10,7 @@ interface ThunderETAPanelProps {
 }
 
 function ETARow({ entry }: { entry: ThunderETAEntry }) {
+  const unit = useUnits();
   const isImminent = entry.etaSeconds <= 10;
   const isArriving = entry.etaSeconds <= 30;
 
@@ -28,7 +31,7 @@ function ETARow({ entry }: { entry: ThunderETAEntry }) {
           }`}
         />
         <span className="text-xs font-mono text-storm-400">
-          {Math.round(entry.distanceKm * 10) / 10} km
+          {formatDistance(entry.distanceKm, unit)}
         </span>
         <span className="text-xs text-storm-500">·</span>
         <span className="text-xs font-mono text-storm-400">
@@ -51,6 +54,7 @@ function ETARow({ entry }: { entry: ThunderETAEntry }) {
 
 export function ThunderETAPanel({ etas, dataLimited = false }: ThunderETAPanelProps) {
   const nearest = etas[0];
+  const unit = useUnits();
 
   return (
     <Card
@@ -84,7 +88,7 @@ export function ThunderETAPanel({ etas, dataLimited = false }: ThunderETAPanelPr
                 {nearest.etaRangeLabel}
               </p>
               <p className="mt-1 text-xs font-mono text-storm-400">
-                {Math.round(nearest.distanceKm * 10) / 10} km · {Math.round(nearest.intensityKa)} kA
+                {formatDistance(nearest.distanceKm, unit)} · {Math.round(nearest.intensityKa)} kA
               </p>
             </div>
 

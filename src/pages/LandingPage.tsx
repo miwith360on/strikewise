@@ -124,13 +124,11 @@ export default function LandingPage() {
           </p>
           <h1 className="text-4xl sm:text-5xl font-display font-extrabold leading-tight text-white">
             Track.{' '}
-            <span className="text-gradient-bolt">Predict.</span>
-            <br />
-            Stay Safe.
+            <span className="text-gradient-bolt">Stay Safe.</span>
           </h1>
           <p className="text-storm-400 text-sm leading-relaxed">
-            Precision strike mapping, thunder arrival countdowns, and smart safety
-            radius alerts — purpose-built for people who work and play outdoors.
+            Live strike mapping, thunder arrival countdowns, and safety
+            alerts — purpose-built for people who work and play outdoors.
           </p>
         </div>
 
@@ -171,13 +169,13 @@ export default function LandingPage() {
           <FeatureCard
             icon={<ShieldIcon className="w-5 h-5" />}
             title="Safety Radius"
-            desc="Configurable danger/warning/caution zones."
+            desc="Adjustable danger, warning and caution rings, in miles or km."
             delayClassName="[animation-delay:160ms]"
           />
           <FeatureCard
             icon={<BoltIcon className="w-5 h-5" />}
             title="Smart Alerts"
-            desc="Sound + vibration at your custom thresholds."
+            desc="Sound, vibration and phone alerts when lightning gets close."
             delayClassName="[animation-delay:240ms]"
           />
         </div>

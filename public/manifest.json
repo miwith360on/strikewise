@@ -1,7 +1,7 @@
 {
   "name": "Strikewise — Lightning Intelligence",
   "short_name": "Strikewise",
-  "description": "Real-time lightning tracking and storm prediction",
+  "description": "Real-time lightning tracking and safety alerts",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#07080d",

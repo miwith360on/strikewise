@@ -60,23 +60,6 @@ export interface ThunderETAEntry {
   lng: number;
 }
 
-export type RiskLevel = 'low' | 'moderate' | 'high';
-
-export interface LightningRiskNowcast {
-  ready: boolean;
-  horizonMinutes: number;
-  radiusKm: number;
-  lat: number;
-  lng: number;
-  riskLevel: RiskLevel;
-  strikeProbability: number;
-  modelSource: string;
-  featureCount: number;
-  explanation?: string;
-  drivers?: string[];
-  asOf: string | null;
-}
-
 // ── Safety ────────────────────────────────────────────────────────
 
 export type FeedStatus = 'connecting' | 'live' | 'unavailable';
@@ -128,8 +111,16 @@ export interface AlertConfig {
   cautionRadiusKm: number;
   soundEnabled: boolean;
   vibrationEnabled: boolean;
-  /** Minimum interval between repeat alerts in seconds */
+  /** Minimum interval between repeat alerts in seconds. 0 means alert once. */
   repeatIntervalSec: number;
+  /** Phone or browser notification, when the browser allows it. */
+  notificationsEnabled: boolean;
+  /** Lowest safety level that sets off an alert. */
+  alertMinLevel: Exclude<SafetyLevel, 'safe'>;
+  /** Tell the user once the 30-minute wait after the last close strike is over. */
+  allClearAlertEnabled: boolean;
+  /** Master switch: the user turned alerts on (needed to unlock sound in browsers). */
+  alertsEnabled: boolean;
   monitored: MonitoredLocation;
 }
 
@@ -146,9 +137,6 @@ export interface ILightningService {
 
   /** Optional backend sync for providers that maintain a monitored-point server-side. */
   setMonitoredPoint?(location: LatLng): Promise<void>;
-
-  /** Optional risk nowcast prediction for near-term strike probability. */
-  getRiskNowcast?(location: LatLng): Promise<LightningRiskNowcast | null>;
 
   /** Latest metadata returned alongside the most recent strike fetch. */
   getLatestMeta(): LightningFeedMeta | null;

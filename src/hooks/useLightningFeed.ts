@@ -3,7 +3,6 @@ import type {
   AlertConfig,
   FeedStatus,
   LightningFeedMeta,
-  LightningRiskNowcast,
   LightningStrike,
   MonitoredLocation,
   SafetyStatus,
@@ -12,6 +11,7 @@ import type {
 import {
   ALL_CLEAR_WINDOW_MS,
   DEFAULT_LOCATION,
+  hasRealLocation,
   lightningService,
 } from '@/services/lightning/lightningService';
 import { haversineKm } from '@/services/lightning/geo';
@@ -22,15 +22,70 @@ const QUERY_LAT_SPAN = 0.8;
 const QUERY_LNG_SPAN = 1.1;
 const INITIAL_FETCH_RETRY_DELAYS_MS = [2_000, 5_000, 10_000, 30_000];
 
-const DEFAULT_CONFIG: AlertConfig = {
+const ALERT_CONFIG_STORAGE_KEY = 'strikewise:alert-config';
+
+export const DEFAULT_CONFIG: AlertConfig = {
   dangerRadiusKm: 8,
   warningRadiusKm: 16,
   cautionRadiusKm: 25,
   soundEnabled: true,
   vibrationEnabled: true,
-  repeatIntervalSec: 60,
+  repeatIntervalSec: 120,
+  notificationsEnabled: true,
+  alertMinLevel: 'warning',
+  allClearAlertEnabled: true,
+  alertsEnabled: false,
   monitored: DEFAULT_LOCATION,
 };
+
+type SavedAlertConfig = Omit<AlertConfig, 'monitored'>;
+
+function clampNumber(value: unknown, min: number, max: number, fallback: number): number {
+  return typeof value === 'number' && Number.isFinite(value) ? Math.min(max, Math.max(min, value)) : fallback;
+}
+
+/** Keeps the three rings in order: danger < warning < caution. */
+export function normalizeRadii<T extends Pick<AlertConfig, 'dangerRadiusKm' | 'warningRadiusKm' | 'cautionRadiusKm'>>(cfg: T): T {
+  const danger = clampNumber(cfg.dangerRadiusKm, 2, 20, DEFAULT_CONFIG.dangerRadiusKm);
+  const warning = Math.max(danger + 1, clampNumber(cfg.warningRadiusKm, 3, 40, DEFAULT_CONFIG.warningRadiusKm));
+  const caution = Math.max(warning + 1, clampNumber(cfg.cautionRadiusKm, 4, 80, DEFAULT_CONFIG.cautionRadiusKm));
+  return { ...cfg, dangerRadiusKm: danger, warningRadiusKm: warning, cautionRadiusKm: caution };
+}
+
+export function loadSavedAlertConfig(): AlertConfig {
+  if (typeof window === 'undefined') return DEFAULT_CONFIG;
+  try {
+    const raw = window.localStorage.getItem(ALERT_CONFIG_STORAGE_KEY);
+    if (!raw) return DEFAULT_CONFIG;
+    const saved = JSON.parse(raw) as Partial<SavedAlertConfig>;
+    const level = saved.alertMinLevel;
+    return normalizeRadii({
+      ...DEFAULT_CONFIG,
+      dangerRadiusKm: clampNumber(saved.dangerRadiusKm, 2, 20, DEFAULT_CONFIG.dangerRadiusKm),
+      warningRadiusKm: clampNumber(saved.warningRadiusKm, 3, 40, DEFAULT_CONFIG.warningRadiusKm),
+      cautionRadiusKm: clampNumber(saved.cautionRadiusKm, 4, 80, DEFAULT_CONFIG.cautionRadiusKm),
+      soundEnabled: typeof saved.soundEnabled === 'boolean' ? saved.soundEnabled : DEFAULT_CONFIG.soundEnabled,
+      vibrationEnabled: typeof saved.vibrationEnabled === 'boolean' ? saved.vibrationEnabled : DEFAULT_CONFIG.vibrationEnabled,
+      repeatIntervalSec: clampNumber(saved.repeatIntervalSec, 0, 600, DEFAULT_CONFIG.repeatIntervalSec),
+      notificationsEnabled: typeof saved.notificationsEnabled === 'boolean' ? saved.notificationsEnabled : DEFAULT_CONFIG.notificationsEnabled,
+      alertMinLevel: level === 'caution' || level === 'warning' || level === 'danger' ? level : DEFAULT_CONFIG.alertMinLevel,
+      allClearAlertEnabled: typeof saved.allClearAlertEnabled === 'boolean' ? saved.allClearAlertEnabled : DEFAULT_CONFIG.allClearAlertEnabled,
+      alertsEnabled: saved.alertsEnabled === true,
+    });
+  } catch {
+    return DEFAULT_CONFIG;
+  }
+}
+
+function persistAlertConfig(cfg: AlertConfig) {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    const { monitored: _monitored, ...rest } = cfg;
+    window.localStorage.setItem(ALERT_CONFIG_STORAGE_KEY, JSON.stringify(rest));
+  } catch {
+    // Storage unavailable: settings last for this visit only.
+  }
+}
 
 export interface LightningFeedState {
   strikes: LightningStrike[];
@@ -42,7 +97,6 @@ export interface LightningFeedState {
   feedStatus: FeedStatus;
   feedMessage: string;
   feedMeta: LightningFeedMeta | null;
-  riskNowcast: LightningRiskNowcast | null;
   setAlertConfig: (cfg: AlertConfig) => void;
   setMonitoredLocation: (location: MonitoredLocation) => void;
 }
@@ -121,12 +175,11 @@ function deriveFeedStatus(meta: LightningFeedMeta | null): FeedStatus {
 
 export function useLightningFeed(): LightningFeedState {
   const [strikes, setStrikes] = useState<LightningStrike[]>([]);
-  const [alertConfig, setAlertConfigState] = useState<AlertConfig>(DEFAULT_CONFIG);
+  const [alertConfig, setAlertConfigState] = useState<AlertConfig>(() => loadSavedAlertConfig());
   const [newestStrikeId, setNewestStrikeId] = useState<string | null>(null);
   const [isLive, setIsLive] = useState(false);
   const [feedMeta, setFeedMeta] = useState<LightningFeedMeta | null>(null);
   const [feedStatus, setFeedStatus] = useState<FeedStatus>('connecting');
-  const [riskNowcast, setRiskNowcast] = useState<LightningRiskNowcast | null>(null);
   const [feedMessage, setFeedMessage] = useState('Connecting to live lightning feed');
   const monitored = alertConfig.monitored;
 
@@ -134,15 +187,22 @@ export function useLightningFeed(): LightningFeedState {
   useEffect(() => {
     let cancelled = false;
     let unsub = () => {};
-    let riskTimer: ReturnType<typeof setTimeout> | null = null;
     const bounds = getBoundsForLocation(monitored);
 
     setNewestStrikeId(null);
     setIsLive(false);
     setFeedMeta(null);
     setFeedStatus('connecting');
-    setRiskNowcast(null);
     setFeedMessage('Connecting to live lightning feed');
+
+    if (!hasRealLocation(monitored)) {
+      // Nothing to watch until the user picks a place.
+      setStrikes([]);
+      setFeedMessage('Choose a location to start');
+      return () => {
+        cancelled = true;
+      };
+    }
 
     if (lightningService.setMonitoredPoint) {
       void lightningService.setMonitoredPoint({
@@ -170,34 +230,6 @@ export function useLightningFeed(): LightningFeedState {
       });
       setNewestStrikeId(strike.id);
     };
-
-    const pollRisk = async () => {
-      if (!lightningService.getRiskNowcast) {
-        return;
-      }
-
-      try {
-        const nextRisk = await lightningService.getRiskNowcast({
-          lat: monitored.lat,
-          lng: monitored.lng,
-        });
-        if (!cancelled) {
-          setRiskNowcast(nextRisk);
-        }
-      } catch {
-        if (!cancelled) {
-          setRiskNowcast(null);
-        }
-      } finally {
-        if (!cancelled) {
-          riskTimer = setTimeout(() => {
-            void pollRisk();
-          }, 60_000);
-        }
-      }
-    };
-
-    void pollRisk();
 
     // Subscribe independently of the initial request so a transient startup
     // failure cannot leave the feed disconnected until the location changes.
@@ -250,14 +282,13 @@ export function useLightningFeed(): LightningFeedState {
     return () => {
       cancelled = true;
       unsub();
-      if (riskTimer) {
-        clearTimeout(riskTimer);
-      }
     };
   }, [monitored]);
 
   const setAlertConfig = useCallback((cfg: AlertConfig) => {
-    setAlertConfigState(cfg);
+    const next = normalizeRadii(cfg);
+    persistAlertConfig(next);
+    setAlertConfigState(next);
   }, []);
 
   const setMonitoredLocation = useCallback((location: MonitoredLocation) => {
@@ -292,7 +323,6 @@ export function useLightningFeed(): LightningFeedState {
     feedStatus,
     feedMessage,
     feedMeta,
-    riskNowcast,
     setAlertConfig,
     setMonitoredLocation,
   };

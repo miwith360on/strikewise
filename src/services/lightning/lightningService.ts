@@ -11,7 +11,7 @@ import {
   ALL_CLEAR_WINDOW_MS,
   ALL_CLEAR_WINDOW_MINUTES,
 } from './insights';
-import { DEFAULT_LOCATION } from './defaultLocation';
+import { DEFAULT_LOCATION, NO_LOCATION_ID, hasRealLocation } from './defaultLocation';
 import { HttpLightningService } from './httpLightningService';
 
 const configuredApiUrl = import.meta.env.VITE_API_URL?.trim();
@@ -19,5 +19,5 @@ const apiUrl = configuredApiUrl && configuredApiUrl.length > 0 ? configuredApiUr
 
 export const lightningService: ILightningService = new HttpLightningService(apiUrl);
 
-export { DEFAULT_LOCATION };
+export { DEFAULT_LOCATION, NO_LOCATION_ID, hasRealLocation };
 export { ACTIVE_WINDOW_MINUTES, ALL_CLEAR_WINDOW_MS, ALL_CLEAR_WINDOW_MINUTES };

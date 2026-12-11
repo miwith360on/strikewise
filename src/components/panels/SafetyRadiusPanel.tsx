@@ -1,14 +1,15 @@
-import type { SafetyStatus, AlertConfig, LightningRiskNowcast } from '@/services/lightning/types';
+import type { SafetyStatus, AlertConfig } from '@/services/lightning/types';
 import { Card } from '@/components/ui/Card';
 import { SafetyBadge } from '@/components/ui/Badge';
 import { ShieldIcon } from '@/components/ui/Icons';
+import { useUnits } from '@/services/settings/preferences';
+import { formatDistance, formatRadius } from '@/services/lightning/units';
 
 interface SafetyRadiusPanelProps {
   status: SafetyStatus;
   alertConfig: AlertConfig;
   regionalAlertText?: string | null;
   riskDriver?: string | null;
-  riskNowcast?: LightningRiskNowcast | null;
 }
 
 const levelMeta = {
@@ -24,16 +25,6 @@ const levelTextColor = {
   warning: 'text-strike-warning',
   danger: 'text-strike-danger',
 } as const;
-
-function nowcastConfidence(probability: number): { label: string; className: string } {
-  if (probability >= 0.75) {
-    return { label: 'High confidence', className: 'text-strike-danger' };
-  }
-  if (probability >= 0.45) {
-    return { label: 'Moderate confidence', className: 'text-strike-warning' };
-  }
-  return { label: 'Lower confidence', className: 'text-storm-400' };
-}
 
 function TrendArrow({ trend }: { trend: SafetyStatus['changeRate'] }) {
   if (trend === 'approaching') {
@@ -66,13 +57,14 @@ function RadiusBar({
   filled: boolean;
   color: string;
 }) {
+  const unit = useUnits();
   return (
     <div className="flex items-center gap-3">
       <span className={`w-2 h-2 rounded-full flex-shrink-0 ${filled ? color : 'bg-storm-600'}`} />
       <div className="flex-1">
         <div className="flex justify-between mb-0.5">
           <span className="text-xs text-storm-400 font-mono">{label}</span>
-          <span className="text-xs text-storm-400 font-mono">{km} km</span>
+          <span className="text-xs text-storm-400 font-mono">{formatRadius(km, unit)}</span>
         </div>
         <div className="h-1 bg-storm-700 rounded-full overflow-hidden">
           <div
@@ -89,23 +81,9 @@ export function SafetyRadiusPanel({
   alertConfig,
   regionalAlertText = null,
   riskDriver = null,
-  riskNowcast = null,
 }: SafetyRadiusPanelProps) {
+  const unit = useUnits();
   const meta = levelMeta[status.level];
-  const riskPercent = riskNowcast ? Math.max(2, Math.round(riskNowcast.strikeProbability * 100)) : 0;
-  const confidence = riskNowcast ? nowcastConfidence(riskNowcast.strikeProbability) : null;
-  const riskWidthClass = riskPercent >= 95
-    ? 'w-full'
-    : riskPercent >= 80
-      ? 'w-5/6'
-      : riskPercent >= 60
-        ? 'w-2/3'
-        : riskPercent >= 40
-          ? 'w-1/2'
-          : riskPercent >= 20
-            ? 'w-1/3'
-            : 'w-1/4';
-
   // Bars fill from outer in: caution, warning, danger
   const inCaution  = status.closestStrikeKm <= alertConfig.cautionRadiusKm;
   const inWarning  = status.closestStrikeKm <= alertConfig.warningRadiusKm;
@@ -150,7 +128,7 @@ export function SafetyRadiusPanel({
           <span
             className={`text-xl font-display font-bold tabular-nums ${levelTextColor[status.level]}`}
           >
-            {status.closestStrikeKm >= 999 ? '—' : `${status.closestStrikeKm} km`}
+            {status.closestStrikeKm >= 999 ? '—' : formatDistance(status.closestStrikeKm, unit)}
           </span>
         </div>
 
@@ -158,61 +136,6 @@ export function SafetyRadiusPanel({
           <div className="flex items-center justify-between border-t border-storm-700 pt-3">
             <span className="text-xs text-storm-400 font-mono uppercase tracking-wider">Risk driver</span>
             <span className="max-w-[60%] text-right text-[11px] font-mono text-storm-200">{riskDriver}</span>
-          </div>
-        )}
-
-        {riskNowcast && (
-          <div className="space-y-2 border-t border-storm-700 pt-3">
-            <div className="flex items-center justify-between">
-              <span className="text-xs text-storm-400 font-mono uppercase tracking-wider">ML nowcast</span>
-              <span className={`text-xs font-mono uppercase ${
-                riskNowcast.riskLevel === 'high'
-                  ? 'text-strike-danger'
-                  : riskNowcast.riskLevel === 'moderate'
-                    ? 'text-strike-warning'
-                    : 'text-strike-safe'
-              }`}>
-                {riskNowcast.riskLevel}
-              </span>
-            </div>
-            <div className="h-1.5 rounded-full bg-storm-700 overflow-hidden">
-              <div
-                className={`h-full rounded-full ${
-                  riskNowcast.riskLevel === 'high'
-                    ? 'bg-strike-danger'
-                    : riskNowcast.riskLevel === 'moderate'
-                      ? 'bg-strike-warning'
-                      : 'bg-strike-safe'
-                } ${riskWidthClass}`}
-              />
-            </div>
-            <div className="flex items-center justify-between text-[10px] font-mono text-storm-400">
-              <span>{Math.round(riskNowcast.strikeProbability * 100)}% in {riskNowcast.horizonMinutes}m</span>
-              <span>R {riskNowcast.radiusKm} km</span>
-            </div>
-            {confidence && (
-              <div className="flex items-center justify-between text-[10px] font-mono">
-                <span className="text-storm-500 uppercase tracking-wider">Confidence</span>
-                <span className={confidence.className}>{confidence.label}</span>
-              </div>
-            )}
-            {riskNowcast.explanation && (
-              <p className="text-xs leading-relaxed text-storm-300">
-                {riskNowcast.explanation}
-              </p>
-            )}
-            {riskNowcast.drivers && riskNowcast.drivers.length > 0 && (
-              <div className="flex flex-wrap gap-1.5 pt-1">
-                {riskNowcast.drivers.slice(0, 3).map((driver) => (
-                  <span
-                    key={driver}
-                    className="rounded-full border border-storm-700 bg-storm-900/60 px-2 py-1 text-[10px] font-mono text-storm-300"
-                  >
-                    {driver}
-                  </span>
-                ))}
-              </div>
-            )}
           </div>
         )}
 
