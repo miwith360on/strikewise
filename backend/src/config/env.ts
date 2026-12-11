@@ -18,7 +18,12 @@ const providerSchema = z.preprocess(
 );
 
 const envSchema = z.object({
-  NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+  // Railway's builder can set NODE_ENV to an empty string; treat that as unset
+  // instead of refusing to start.
+  NODE_ENV: z.preprocess(
+    (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
+    z.enum(['development', 'test', 'production']).default('development'),
+  ),
   PORT: z.coerce.number().default(3000),
   LIGHTNING_PROVIDER: providerSchema,
   CORS_ORIGIN: z.string().default('*'),
