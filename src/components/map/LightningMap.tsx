@@ -1,16 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { divIcon } from 'leaflet';
 import {
   Circle,
   CircleMarker,
   MapContainer,
-  Marker,
   Pane,
-  Polygon,
   Polyline,
   Popup,
   TileLayer,
-  Tooltip,
   useMap,
   WMSTileLayer,
   useMapEvents,
@@ -22,14 +18,9 @@ import type {
   MonitoredLocation,
 } from '@/services/lightning/types';
 import { haversineKm } from '@/services/lightning/geo';
+import { useUnits } from '@/services/settings/preferences';
+import { formatDistance } from '@/services/lightning/units';
 
-const configuredMlUrl = import.meta.env.VITE_ML_URL?.trim();
-const ML_PREDICTION_URL = configuredMlUrl && configuredMlUrl.length > 0
-  ? configuredMlUrl
-  : (import.meta.env.PROD ? null : 'http://localhost:5000/ml/predict');
-const ML_PREDICTION_ENABLED = ML_PREDICTION_URL !== null;
-const ML_POLL_INTERVAL_MS = 60_000;
-const PREDICTION_STROKE = '#b56cff';
 const CLUSTER_STROKE = '#ff9f43';
 const NEXRAD_WMS_URL = 'https://opengeo.ncep.noaa.gov/geoserver/conus/conus_bref_qcd/ows';
 const NEXRAD_WMS_LAYER = 'conus_bref_qcd';
@@ -55,106 +46,6 @@ const BASEMAP = USE_CARTO
       attribution: ESRI_ATTRIBUTION,
       maxNativeZoom: 16,
     };
-const predictionLabelIcon = divIcon({
-  className: 'storm-prediction-label',
-  html: '<div></div>',
-  iconSize: [0, 0],
-});
-
-interface MlPredictionResponse {
-  ready: boolean;
-  confidence?: number;
-  predictedBoundingBox?: {
-    north: number;
-    south: number;
-    east: number;
-    west: number;
-  };
-  predictedCenter?: { lat: number; lng: number };
-  clusterSamples?: number;
-  timeBuckets?: number;
-}
-
-interface PredictionOverlayData {
-  bounds: {
-    north: number;
-    south: number;
-    east: number;
-    west: number;
-  };
-  center: { lat: number; lng: number };
-  confidencePercent: number;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null;
-}
-
-function parseMlPredictionPayload(raw: unknown): MlPredictionResponse {
-  if (!isRecord(raw)) {
-    throw new Error('Invalid ML prediction payload: expected an object');
-  }
-
-  if (typeof raw.ready !== 'boolean') {
-    throw new Error('Invalid ML prediction payload: ready must be boolean');
-  }
-
-  const confidence = raw.confidence;
-  if (confidence !== undefined && (typeof confidence !== 'number' || !Number.isFinite(confidence))) {
-    throw new Error('Invalid ML prediction payload: confidence must be numeric when present');
-  }
-
-  const predictedBoundingBox = raw.predictedBoundingBox;
-  if (predictedBoundingBox !== undefined) {
-    if (!isRecord(predictedBoundingBox)) {
-      throw new Error('Invalid ML prediction payload: predictedBoundingBox must be an object');
-    }
-    const bboxValues = [
-      predictedBoundingBox.north,
-      predictedBoundingBox.south,
-      predictedBoundingBox.east,
-      predictedBoundingBox.west,
-    ];
-    if (bboxValues.some((value) => typeof value !== 'number' || !Number.isFinite(value))) {
-      throw new Error('Invalid ML prediction payload: predictedBoundingBox values must be numbers');
-    }
-  }
-
-  const predictedCenter = raw.predictedCenter;
-  if (predictedCenter !== undefined) {
-    if (!isRecord(predictedCenter)) {
-      throw new Error('Invalid ML prediction payload: predictedCenter must be an object');
-    }
-    if (
-      typeof predictedCenter.lat !== 'number'
-      || !Number.isFinite(predictedCenter.lat)
-      || typeof predictedCenter.lng !== 'number'
-      || !Number.isFinite(predictedCenter.lng)
-    ) {
-      throw new Error('Invalid ML prediction payload: predictedCenter values must be numbers');
-    }
-  }
-
-  const clusterSamples = raw.clusterSamples;
-  if (clusterSamples !== undefined && (typeof clusterSamples !== 'number' || !Number.isFinite(clusterSamples))) {
-    throw new Error('Invalid ML prediction payload: clusterSamples must be numeric when present');
-  }
-
-  const timeBuckets = raw.timeBuckets;
-  if (timeBuckets !== undefined && (typeof timeBuckets !== 'number' || !Number.isFinite(timeBuckets))) {
-    throw new Error('Invalid ML prediction payload: timeBuckets must be numeric when present');
-  }
-
-  return {
-    ready: raw.ready,
-    confidence: confidence as number | undefined,
-    predictedBoundingBox: predictedBoundingBox as MlPredictionResponse['predictedBoundingBox'],
-    predictedCenter: predictedCenter as MlPredictionResponse['predictedCenter'],
-    clusterSamples: clusterSamples as number | undefined,
-    timeBuckets: timeBuckets as number | undefined,
-  };
-}
-
 // ── Strike trail: fading polyline showing storm motion ────────────
 function StrikeTrail({ strikes }: { strikes: LightningStrike[] }) {
   // Sort by time, keep last 30 min, bucket into 3-min slots to draw a motion path
@@ -194,59 +85,6 @@ function StrikeTrail({ strikes }: { strikes: LightningStrike[] }) {
         dashArray: '8 6',
       }}
     />
-  );
-}
-
-// ── Storm cell overlay from ML clustering ─────────────────────────
-function StormCellOverlay({ prediction }: { prediction: PredictionOverlayData }) {
-  const { north, south, east, west } = prediction.bounds;
-  const { lat: cLat, lng: cLng } = prediction.center;
-
-  // Draw the cluster bounding box
-  const polygon: [number, number][] = [
-    [north, west],
-    [north, east],
-    [south, east],
-    [south, west],
-  ];
-
-  // Direction arrow: small offset from center toward predicted movement
-  // (We don't have previous center, so just show a motion hint label)
-  const centerPos: [number, number] = [cLat, cLng];
-
-  return (
-    <>
-      {/* Predicted zone box */}
-      <Polygon
-        positions={polygon}
-        pathOptions={{
-          color: PREDICTION_STROKE,
-          fillColor: PREDICTION_STROKE,
-          fillOpacity: 0.12,
-          weight: 2,
-          opacity: 0.8,
-          dashArray: '10 8',
-        }}
-      />
-      {/* Storm cell label at center */}
-      <Marker position={centerPos} icon={predictionLabelIcon} interactive={false}>
-        <Tooltip
-          permanent
-          direction="center"
-          opacity={1}
-          className="!bg-transparent !border-0 !shadow-none"
-        >
-          <div className="rounded-xl border border-[#d2b6ff]/40 bg-[#2d1247]/85 px-3 py-2 text-center shadow-[0_12px_35px_rgba(98,38,138,0.28)] backdrop-blur-sm">
-            <div className="text-[10px] font-mono uppercase tracking-[0.22em] text-[#f0dcff]">
-              Storm Cell
-            </div>
-            <div className="mt-1 text-xs font-mono text-[#cfa7ff]">
-              {prediction.confidencePercent}% confidence
-            </div>
-          </div>
-        </Tooltip>
-      </Marker>
-    </>
   );
 }
 
@@ -424,47 +262,8 @@ export function LightningMap({
   onSelectStrike,
   onMoveMonitoredLocation,
 }: LightningMapProps) {
+  const unit = useUnits();
   const center = useMemo<[number, number]>(() => [monitored.lat, monitored.lng], [monitored.lat, monitored.lng]);
-  const [prediction, setPrediction] = useState<PredictionOverlayData | null>(null);
-
-  useEffect(() => {
-    if (!ML_PREDICTION_ENABLED || !ML_PREDICTION_URL) {
-      setPrediction(null);
-      return;
-    }
-
-    let cancelled = false;
-
-    const loadPrediction = async () => {
-      try {
-        const response = await fetch(ML_PREDICTION_URL);
-        if (!response.ok) return;
-        const raw = await response.json();
-        const payload = parseMlPredictionPayload(raw);
-        if (cancelled) return;
-
-        if (!payload.ready || !payload.predictedBoundingBox || !payload.predictedCenter) {
-          setPrediction(null);
-          return;
-        }
-
-        const rawConfidence = payload.confidence ?? 0;
-        const confidencePercent = Math.round(rawConfidence <= 1 ? rawConfidence * 100 : rawConfidence);
-        setPrediction({
-          bounds: payload.predictedBoundingBox,
-          center: payload.predictedCenter,
-          confidencePercent,
-        });
-      } catch {
-        if (!cancelled) setPrediction(null);
-      }
-    };
-
-    void loadPrediction();
-    const interval = window.setInterval(() => { void loadPrediction(); }, ML_POLL_INTERVAL_MS);
-    return () => { cancelled = true; window.clearInterval(interval); };
-  }, []);
-
   return (
     <MapContainer
       center={center}
@@ -499,11 +298,8 @@ export function LightningMap({
       <MapCenterEffect center={center} />
       <MapClickCapture onMoveMonitoredLocation={onMoveMonitoredLocation} />
 
-      {/* Animated strike trail showing storm motion */}
-      {ML_PREDICTION_ENABLED && <StrikeTrail strikes={strikes} />}
-
-      {/* Storm cell + predicted zone overlay from ML */}
-      {ML_PREDICTION_ENABLED && prediction && <StormCellOverlay prediction={prediction} />}
+      {/* Path of the storm over the last 30 minutes, built from real strikes */}
+      <StrikeTrail strikes={strikes} />
 
       {/* Safety radius rings (largest first so smaller ones render on top) */}
       {RADIUS_RINGS.slice().reverse().map(({ key, color }) => {
@@ -595,7 +391,7 @@ export function LightningMap({
                     ⚡ {strike.polarity === 'unknown' ? 'Satellite flash' : `${Math.round(strike.intensityKa)} kA`}
                   </div>
                   <div className="text-storm-400">
-                    {Math.round(dist * 10) / 10} km away
+                    {formatDistance(dist, unit)} away
                   </div>
                   <div className="text-storm-400">
                     {strikeTypeLabel(strike.strikeType)}
@@ -608,7 +404,7 @@ export function LightningMap({
                   </div>
                   {typeof strike.errorRadiusKm === 'number' && strike.errorRadiusKm > 0 && (
                     <div className="text-storm-400">
-                      ±{strike.errorRadiusKm.toFixed(1)} km location error radius
+                      Location accurate to about {formatDistance(strike.errorRadiusKm, unit)}
                     </div>
                   )}
                 </div>

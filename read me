@@ -27,7 +27,7 @@ Real lightning strikes plotted in real time and color-aged as they fade — so y
 
 🛡️ Safety radius
 
-Three configurable rings around your location — Caution (25 km) · Warning (16 km) · Danger (8 km). The app tracks the closest strike against those rings and shifts its status from SAFE → CAUTION → WARNING → DANGER, complete with a plain-English recommendation ("Dangerous lightning activity is close. Go indoors now.").
+Three adjustable rings around your location — Caution (about 15 mi / 25 km) · Warning (about 10 mi / 16 km) · Danger (about 5 mi / 8 km). Distances show in miles or kilometers, your choice. The app tracks the closest strike against those rings and shifts its status from SAFE → CAUTION → WARNING → DANGER, complete with a plain-English recommendation ("Dangerous lightning activity is close. Go indoors now.").
 
 ⏱️ Thunder ETA
 
@@ -53,13 +53,21 @@ Strike rate per minute with a rising/falling trend, closest strike, latest strik
 
 The backend abstracts five different lightning data sources (Blitzortung, NOAA GOES GLM, Xweather, Tomorrow.io, Open-Meteo) behind a single provider registry with automatic failover. If one feed goes dark, the app keeps working — a resilience most weather apps don't have.
 
-🤖 ML storm nowcasting
+🧭 Storm path
 
-A Python service clusters incoming strikes with DBSCAN, fits their centroid movement with linear regression, and projects where the storm is headed ~15 minutes out — drawn on the map as a predicted track.
+An orange line on the map traces where the strikes have moved over the last 30 minutes, so you can see which way the storm is heading.
 
-📱 Focus / Full mode
+🔔 Real alerts
 
-A toggle that lets you decide how much detail you want: Focus for a stripped-down "am I safe?" glance, Full for every panel and readout.
+Sound, vibration and phone notifications when lightning comes inside the alert ring you choose, with a reminder while it stays close and an all-clear when it's safe again. Alerts work while the app is open (including in a background tab). On iPhone, notifications need the app added to the Home Screen, and iPhones don't support web vibration.
+
+⚙️ Settings that stick
+
+Alerts, safety rings, miles or kilometers, and saved places are all in one Settings sheet and are kept between visits. Search any city or ZIP code, star a home place, or share your location.
+
+📱 Simple safety card
+
+One card answers "am I safe?" in plain words — closest strike, strikes in the last 10 minutes, and when it's safe to go out. Tap More details for every panel and readout.
 
 🌎 Works anywhere
 
@@ -69,7 +77,7 @@ No per-city setup. Location-aware and built on nationwide data sources — teste
 Architecture
 
 ┌─────────────────────┐
-│  React + TypeScript │   Leaflet map · live panels · Focus/Full UI
+│  React + TypeScript │   Leaflet map · safety card · alerts · settings
 │      (frontend)     │
 └──────────┬──────────┘
            │
@@ -78,16 +86,15 @@ Architecture
 │                     │   safety analysis · NWS alerts
 └──────────┬──────────┘
            │
-     ┌─────┴──────┬────────────────┐
-     │            │                │
-┌────▼─────┐ ┌────▼──────┐  ┌──────▼───────┐
-│ Lightning│ │  NEXRAD   │  │  Python ML   │
-│ providers│ │   radar   │  │   service    │
-│  (x5)    │ │           │  │ DBSCAN +     │
-└──────────┘ └───────────┘  │ regression   │
-                            └──────────────┘
+     ┌─────┴──────┐
+     │            │
+┌────▼─────┐ ┌────▼──────┐
+│ Lightning│ │  NEXRAD   │
+│ providers│ │   radar   │
+│  (x5)    │ │           │
+└──────────┘ └───────────┘
 
-Stack: React · TypeScript · Vite · Leaflet · Tailwind · Node.js · Python · scikit-learn · SQLite · Railway
+Stack: React · TypeScript · Vite · Leaflet · Tailwind · Node.js · SQLite · Railway
 
 
 Data sources

@@ -1,22 +1,26 @@
-import { useEffect, useId, useMemo, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { useLightningFeed } from '@/hooks/useLightningFeed';
 import { useSelectedLocation } from '@/hooks/useSelectedLocation';
 import { useNwsAlerts } from '@/hooks/useNwsAlerts';
+import { useLightningAlerts, buildAlertMessage, deliverAlert } from '@/hooks/useLightningAlerts';
 import { LightningMap } from '@/components/map/LightningMap';
 import { MapStrikeInspector } from '@/components/map/MapStrikeInspector';
 import { ThunderETAPanel } from '@/components/panels/ThunderETAPanel';
 import { SafetyRadiusPanel } from '@/components/panels/SafetyRadiusPanel';
-import { AlertConfigPanel } from '@/components/panels/AlertConfigPanel';
 import { StrikeStatsPanel } from '@/components/panels/StrikeStatsPanel';
+import { SafetyHeroCard } from '@/components/panels/SafetyHeroCard';
 import { Header } from '@/components/layout/Header';
-import { BellIcon, ChevronDownIcon } from '@/components/ui/Icons';
-import type { AlertConfig, LightningFeedMeta, LightningStrike, SafetyStatus } from '@/services/lightning/types';
+import { SettingsSheet, type SettingsSection } from '@/components/settings/SettingsSheet';
+import { ChevronDownIcon } from '@/components/ui/Icons';
+import { usePreferences } from '@/services/settings/preferences';
+import { formatDistance, type DistanceUnit } from '@/services/lightning/units';
+import { playTone, requestNotificationPermission, unlockAudio } from '@/services/alerts/alertPlayer';
+import type { AlertConfig, LightningFeedMeta, LightningStrike, MonitoredLocation, SafetyStatus } from '@/services/lightning/types';
 import type { NwsAlert } from '@/hooks/useNwsAlerts';
 
 const MAX_DANGER_RADIUS_KM = 20;
 const MAX_WARNING_RADIUS_KM = 40;
 const MAX_CAUTION_RADIUS_KM = 80;
-const MOBILE_FOCUS_STORAGE_KEY = 'strikewise:mobile-focus-mode';
 
 function formatCoordinate(value: number, positiveLabel: string, negativeLabel: string) {
   const abs = Math.abs(value).toFixed(4);
@@ -93,41 +97,14 @@ function applyRegionalOverride(status: SafetyStatus, alerts: NwsAlert[]): Safety
   };
 }
 
-function applyLocationConfidenceOverride(
-  status: SafetyStatus,
-  monitoredLocationId: string,
-  gpsError: string | null,
-): SafetyStatus {
-  const usingFallbackDefaultLocation = monitoredLocationId === 'loc-dfw';
-  if (!gpsError || !usingFallbackDefaultLocation) {
-    return status;
-  }
-
-  if (SAFETY_LEVEL_RANK[status.level] >= SAFETY_LEVEL_RANK.caution) {
-    return status;
-  }
-
-  return {
-    ...status,
-    level: 'caution',
-    colorHex: levelColor('caution'),
-    recommendation: 'Location access failed, so safety is uncertain. Allow location or pin your position on the map.',
-  };
-}
-
 function deriveRiskDriver(
   baseStatus: SafetyStatus,
   effectiveStatus: SafetyStatus,
   alerts: NwsAlert[],
-  gpsError: string | null,
 ): string {
   const regionalEscalation = minimumLevelFromNwsAlerts(alerts);
   if (SAFETY_LEVEL_RANK[regionalEscalation] > SAFETY_LEVEL_RANK[baseStatus.level]) {
     return 'Regional NWS severe alert';
-  }
-
-  if (gpsError && SAFETY_LEVEL_RANK[effectiveStatus.level] >= SAFETY_LEVEL_RANK.caution) {
-    return 'Location confidence fallback';
   }
 
   if (effectiveStatus.strikeCountLast10min > 0 || effectiveStatus.closestStrikeKm < 999) {
@@ -150,49 +127,67 @@ function expandRadiusConfig(config: AlertConfig): AlertConfig {
   };
 }
 
-function DataConfidenceBanner({
-  gpsError,
-  feedMeta,
-}: {
-  gpsError: string | null;
-  feedMeta: LightningFeedMeta | null;
-}) {
+function technicalNotes(feedMeta: LightningFeedMeta | null): string[] {
   const notes: string[] = [];
-
-  if (gpsError) {
-    notes.push('Location permission failed. Data may not match your exact area until you pin your location.');
-  }
   if (feedMeta?.provider === 'error') {
-    notes.push('Live lightning data is unavailable right now. No strikes are shown because there is no data, not because it is clear.');
-  } else {
-    if (feedMeta?.simulated && feedMeta.provider !== 'mock') {
-      notes.push('Live strikes are unavailable. Dots on the map are forecast estimates, not real strikes.');
-    }
-    if (feedMeta?.provider === 'noaa-glm') {
-      notes.push(feedMeta.observedThrough
-        ? 'NOAA satellite backup: limited recent flashes only. No all-clear or ground-strike measurements.'
-        : 'Primary lightning feed unavailable. No fresh NOAA satellite data either.');
-    } else if (feedMeta?.providerStatus === 'degraded') {
-      notes.push('Primary live provider is degraded. Fallback source is being used.');
-    }
+    notes.push('No lightning provider is answering right now.');
+    return notes;
+  }
+  if (feedMeta?.simulated && feedMeta.provider !== 'mock') {
+    notes.push('Live strikes are unavailable. Dots on the map are estimates, not real strikes.');
+  }
+  if (feedMeta?.provider === 'noaa-glm') {
+    notes.push(feedMeta.observedThrough
+      ? 'Using NOAA satellite backup: recent flashes only, no ground-strike detail.'
+      : 'Main feed is down and there is no fresh NOAA satellite data either.');
+  } else if (feedMeta?.providerStatus === 'degraded') {
+    notes.push('Main live provider is degraded; a backup source is in use.');
   }
   if (feedMeta?.cached) {
-    notes.push(`Showing cached data from ${feedMeta.cacheAgeSeconds ?? 0}s ago.`);
+    notes.push(`Showing saved data from ${feedMeta.cacheAgeSeconds ?? 0}s ago.`);
   }
+  return notes;
+}
 
-  if (notes.length === 0) {
-    return null;
-  }
-
+function TechnicalDetails({
+  feedMeta,
+  feedMessage,
+  monitored,
+  riskDriver,
+  unit,
+}: {
+  feedMeta: LightningFeedMeta | null;
+  feedMessage: string;
+  monitored: MonitoredLocation;
+  riskDriver: string;
+  unit: DistanceUnit;
+}) {
+  const notes = technicalNotes(feedMeta);
+  const rows: Array<[string, string]> = [
+    ['Provider', formatProviderName(feedMeta?.provider)],
+    ['Feed', feedMessage],
+    ['Closest strike (server)', feedMeta?.closestStrikeKm != null ? formatDistance(feedMeta.closestStrikeKm, unit) : 'none'],
+    ['Status based on', riskDriver],
+    ['Watching', `${formatCoordinate(monitored.lat, 'N', 'S')} ${formatCoordinate(monitored.lng, 'E', 'W')}`],
+  ];
   return (
-    <div className="px-4 py-2 text-[11px] font-mono border-b border-yellow-500/30 bg-yellow-950/40 text-yellow-100">
-      <span className="mr-2 font-bold uppercase tracking-wider text-[10px]">Data confidence</span>
-      {notes.join(' ')}
+    <div className="space-y-2 rounded-xl border border-storm-700 bg-storm-900/50 p-3 text-xs">
+      <dl className="grid grid-cols-[auto,1fr] gap-x-3 gap-y-1 font-mono">
+        {rows.map(([label, value]) => (
+          <div key={label} className="contents">
+            <dt className="text-storm-500">{label}</dt>
+            <dd className="min-w-0 break-words text-right text-storm-200">{value}</dd>
+          </div>
+        ))}
+      </dl>
+      {notes.map((note) => (
+        <p key={note} className="text-strike-caution">{note}</p>
+      ))}
     </div>
   );
 }
 
-function AreaRiskBanner({ status }: { status: SafetyStatus }) {
+function AreaRiskBanner({ status, unit }: { status: SafetyStatus; unit: DistanceUnit }) {
   if (status.level !== 'warning' && status.level !== 'danger') {
     return null;
   }
@@ -202,7 +197,7 @@ function AreaRiskBanner({ status }: { status: SafetyStatus }) {
   const subtitle = isDanger
     ? 'Immediate threat nearby. Move indoors and away from windows.'
     : 'Dangerous lightning activity is close. Go indoors now.';
-  const distanceLabel = status.closestStrikeKm >= 999 ? 'Unknown' : `${status.closestStrikeKm} km`;
+  const distanceLabel = status.closestStrikeKm >= 999 ? 'Unknown' : formatDistance(status.closestStrikeKm, unit);
 
   return (
     <div className="pointer-events-none px-3 pt-3">
@@ -319,20 +314,24 @@ export default function DashboardPage() {
     feedStatus,
     feedMessage,
     feedMeta,
-    riskNowcast,
     setAlertConfig,
     setMonitoredLocation,
   } = useLightningFeed();
 
-  const { location, gpsLoading, gpsError, requestGPS, setManualLocation } = useSelectedLocation();
+  const { preferences, updatePreferences } = usePreferences();
+  const unit = preferences.units;
+  const { location, hasLocation, gpsLoading, gpsError, requestGPS, setManualLocation, selectPlace } = useSelectedLocation();
   const [selectedStrikeId, setSelectedStrikeId] = useState<string | null>(null);
   const [dismissedAlertIds, setDismissedAlertIds] = useState<Set<string>>(() => new Set());
-  const [mobileFocusMode, setMobileFocusMode] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsSection, setSettingsSection] = useState<SettingsSection | null>(null);
+  const showMore = preferences.showMoreDetails;
 
   const nwsAlerts = useNwsAlerts(location);
-  const visibleAlerts = nwsAlerts.alerts.filter((a) => !dismissedAlertIds.has(a.id));
-  const regionalAlertText = nwsAlerts.active && nwsAlerts.alerts.length > 0
-    ? nwsAlerts.alerts
+  const regionalAlerts = useMemo(() => (hasLocation ? nwsAlerts.alerts : []), [hasLocation, nwsAlerts.alerts]);
+  const visibleAlerts = regionalAlerts.filter((a) => !dismissedAlertIds.has(a.id));
+  const regionalAlertText = nwsAlerts.active && regionalAlerts.length > 0
+    ? regionalAlerts
       .slice(0, 2)
       .map((alert) => alert.event)
       .join(' · ')
@@ -357,118 +356,121 @@ export default function DashboardPage() {
   }, [nwsAlerts.alerts]);
 
   useEffect(() => {
-    try {
-      const raw = window.localStorage.getItem(MOBILE_FOCUS_STORAGE_KEY);
-      if (raw === '1') {
-        setMobileFocusMode(true);
-      }
-    } catch {
-      // Ignore storage access errors.
-    }
-  }, []);
-
-  useEffect(() => {
     if (selectedStrikeId && !strikes.some((strike) => strike.id === selectedStrikeId)) {
       setSelectedStrikeId(null);
     }
   }, [selectedStrikeId, strikes]);
 
+  // Browsers block sound until the user taps the page. Unlock on the first tap of
+  // each visit so alerts that were turned on earlier can make sound again.
+  useEffect(() => {
+    if (!alertConfig.alertsEnabled) return;
+    const unlock = () => { void unlockAudio(); };
+    window.addEventListener('pointerdown', unlock, { once: true });
+    window.addEventListener('keydown', unlock, { once: true });
+    return () => {
+      window.removeEventListener('pointerdown', unlock);
+      window.removeEventListener('keydown', unlock);
+    };
+  }, [alertConfig.alertsEnabled]);
+
   const selectedStrike = useMemo<LightningStrike | null>(
     () => strikes.find((strike) => strike.id === selectedStrikeId) ?? null,
     [selectedStrikeId, strikes],
   );
-  const locationConfidence: 'high' | 'low' =
-    gpsError || alertConfig.monitored.id === 'loc-dfw' ? 'low' : 'high';
 
   const effectiveSafetyStatus = useMemo(
-    () => applyLocationConfidenceOverride(
-      applyRegionalOverride(safetyStatus, nwsAlerts.alerts),
-      alertConfig.monitored.id,
-      gpsError,
-    ),
-    [safetyStatus, nwsAlerts.alerts, alertConfig.monitored.id, gpsError],
+    () => applyRegionalOverride(safetyStatus, regionalAlerts),
+    [safetyStatus, regionalAlerts],
   );
 
   const riskDriver = useMemo(
-    () => deriveRiskDriver(safetyStatus, effectiveSafetyStatus, nwsAlerts.alerts, gpsError),
-    [safetyStatus, effectiveSafetyStatus, nwsAlerts.alerts, gpsError],
+    () => deriveRiskDriver(safetyStatus, effectiveSafetyStatus, regionalAlerts),
+    [safetyStatus, effectiveSafetyStatus, regionalAlerts],
   );
 
-  const canExpandRadius = alertConfig.cautionRadiusKm < MAX_CAUTION_RADIUS_KM;
+  useLightningAlerts({
+    status: effectiveSafetyStatus,
+    config: alertConfig,
+    unit,
+    placeLabel: location.label,
+    active: hasLocation && feedStatus !== 'connecting',
+  });
 
+  const canExpandRadius = alertConfig.cautionRadiusKm < MAX_CAUTION_RADIUS_KM;
   const handleExpandRadius = () => {
     setAlertConfig(expandRadiusConfig(alertConfig));
   };
 
-  const providerName = formatProviderName(feedMeta?.provider);
-  const closestStrikeLabel = feedMeta?.closestStrikeKm != null
-    ? `${feedMeta.closestStrikeKm.toFixed(1)} km`
-    : 'none';
-  const providerSlug = (feedMeta?.provider ?? '').toLowerCase();
-  const sourceSlug = (feedMeta?.source ?? '').toLowerCase();
-  const diagnosticState = feedMeta?.provider === 'error' || feedStatus === 'unavailable'
-    ? { label: 'NO PROVIDERS', className: 'text-storm-400' }
-    : providerSlug === 'blitzortung' && feedMeta?.providerStatus !== 'degraded'
-      ? { label: 'LIVE', className: 'text-strike-safe' }
-      : providerSlug.includes('glm') || providerSlug.includes('noaa') || sourceSlug.includes('noaa')
-        ? { label: 'GLM FALLBACK', className: 'text-strike-warning' }
-        : { label: (feedMeta?.resultState ?? (strikes.length > 0 ? 'active' : 'empty')).toUpperCase(), className: 'text-storm-200' };
-  const feedDiagnostics = (
-    <div className="glass-card w-full max-w-full rounded-xl border border-storm-600 px-3 py-2 shadow-card">
-      <div className="text-[10px] font-mono uppercase tracking-widest text-storm-400">
-        Feed Diagnostics
-      </div>
-      <div className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1 text-[10px] font-mono">
-        <span className="text-storm-500">provider</span>
-        <span className="min-w-0 justify-self-end break-words text-right text-storm-200">{providerName}</span>
+  const openSettings = useCallback((section: SettingsSection | null = null) => {
+    setSettingsSection(section);
+    setSettingsOpen(true);
+  }, []);
+  const closeSettings = useCallback(() => setSettingsOpen(false), []);
 
-        <span className="text-storm-500">state</span>
-  <span className={`min-w-0 justify-self-end break-words text-right uppercase ${diagnosticState.className}`}>{diagnosticState.label}</span>
+  const turnOnAlerts = useCallback(async () => {
+    await unlockAudio();
+    const permission = alertConfig.notificationsEnabled ? await requestNotificationPermission() : 'default';
+    setAlertConfig({
+      ...alertConfig,
+      alertsEnabled: true,
+      notificationsEnabled: permission === 'granted',
+    });
+    playTone('test');
+  }, [alertConfig, setAlertConfig]);
 
-        <span className="text-storm-500">closest strike</span>
-        <span className="min-w-0 justify-self-end break-words text-right text-bolt-400">{closestStrikeLabel}</span>
+  const testAlert = useCallback(() => {
+    void unlockAudio().then(() => {
+      const sample: SafetyStatus = {
+        ...effectiveSafetyStatus,
+        level: 'warning',
+        closestStrikeKm: alertConfig.warningRadiusKm * 0.8,
+        recommendation: 'This is a test. No action needed.',
+        dataLimited: false,
+      };
+      deliverAlert(buildAlertMessage(sample, unit, location.label), alertConfig);
+    });
+  }, [alertConfig, effectiveSafetyStatus, location.label, unit]);
 
-        <span className="text-storm-500">monitored</span>
-        <span className="min-w-0 justify-self-end break-words text-right text-storm-300">
-          {formatCoordinate(alertConfig.monitored.lat, 'N', 'S')} {formatCoordinate(alertConfig.monitored.lng, 'E', 'W')}
-        </span>
-      </div>
-    </div>
+  const handleSelectPlace = useCallback((place: MonitoredLocation) => {
+    selectPlace(place);
+    setSettingsOpen(false);
+  }, [selectPlace]);
+
+  const isInitialLoading = hasLocation && feedStatus === 'connecting' && strikes.length === 0;
+
+  const heroCard = (
+    <SafetyHeroCard
+      status={effectiveSafetyStatus}
+      hasLocation={hasLocation}
+      placeLabel={location.label}
+      feedStatus={feedStatus}
+      feedMeta={feedMeta}
+      cautionRadiusKm={alertConfig.cautionRadiusKm}
+      alertsEnabled={alertConfig.alertsEnabled}
+      onTurnOnAlerts={() => { void turnOnAlerts(); }}
+      onChooseLocation={() => openSettings('places')}
+    />
   );
 
-  const isInitialLoading = feedStatus === 'connecting' && strikes.length === 0;
-
-  const setFocusMode = (enabled: boolean) => {
-    setMobileFocusMode(enabled);
-    try {
-      window.localStorage.setItem(MOBILE_FOCUS_STORAGE_KEY, enabled ? '1' : '0');
-    } catch {
-      // Ignore storage access errors.
-    }
-  };
+  const technicalDetails = (
+    <TechnicalDetails
+      feedMeta={feedMeta}
+      feedMessage={feedMessage}
+      monitored={alertConfig.monitored}
+      riskDriver={riskDriver}
+      unit={unit}
+    />
+  );
 
   return (
     <div className="flex min-h-screen flex-col overflow-x-hidden bg-storm-950">
-      {/* Sticky header */}
       <Header
-        location={alertConfig.monitored}
-        status={effectiveSafetyStatus}
-        strikeCount={effectiveSafetyStatus.strikeCountLast10min}
-        feedStatus={feedStatus}
-        feedMessage={feedMessage}
-        feedMeta={feedMeta}
-        locationConfidence={locationConfidence}
-        onRequestGPS={requestGPS}
-        gpsLoading={gpsLoading}
+        placeLabel={location.label}
+        hasLocation={hasLocation}
+        onOpenPlaces={() => openSettings('places')}
+        onOpenSettings={() => openSettings(null)}
       />
-
-      <DataConfidenceBanner gpsError={gpsError} feedMeta={feedMeta} />
-
-      {gpsError && (
-        <div className="px-4 py-2 text-[11px] font-mono border-b border-strike-warning/40 bg-orange-950/50 text-orange-200">
-          Location access issue: {gpsError}. Monitoring {location.label}. Tap the location button or click the map to pin your area.
-        </div>
-      )}
 
       {/* NWS government alert banners */}
       {visibleAlerts.map((alert) => (
@@ -484,10 +486,12 @@ export default function DashboardPage() {
       {/* Main layout: map + sidebar panels */}
       <div className="flex flex-1 flex-col bg-storm-950 lg:min-h-0 lg:flex-row lg:overflow-hidden">
         <div className="flex min-h-0 flex-1 flex-col overflow-y-auto lg:overflow-hidden">
-          <AreaRiskBanner status={effectiveSafetyStatus} />
+          <div className="hidden lg:block">
+            <AreaRiskBanner status={effectiveSafetyStatus} unit={unit} />
+          </div>
 
           <div className={`relative max-w-full flex-shrink-0 bg-storm-950 lg:h-auto lg:min-h-0 lg:flex-1 ${
-            mobileFocusMode ? 'h-[62vh] min-h-[24rem]' : 'h-[44vh] min-h-[18rem]'
+            showMore ? 'h-[44vh] min-h-[18rem]' : 'h-[52vh] min-h-[20rem]'
           }`}>
             <LightningMap
               strikes={strikes}
@@ -497,9 +501,37 @@ export default function DashboardPage() {
               selectedStrikeId={selectedStrikeId}
               onSelectStrike={(strike) => setSelectedStrikeId(strike.id)}
               onMoveMonitoredLocation={({ lat, lng }) => {
-                setManualLocation(lat, lng, 'Pinned Location');
+                setManualLocation(lat, lng, 'Pinned spot');
               }}
             />
+
+            {!hasLocation && (
+              <div className="absolute inset-0 z-[1010] flex items-center justify-center bg-storm-950/70 px-4 backdrop-blur-[2px]">
+                <div className="w-full max-w-sm rounded-2xl border border-storm-600 bg-storm-950/95 p-4 text-center shadow-card">
+                  <p className="font-display text-lg font-bold text-storm-50">Where should I watch?</p>
+                  <p className="mt-1 text-sm text-storm-300">
+                    {gpsError ? `${gpsError}. ` : ''}Share your location, search a city, or tap the map.
+                  </p>
+                  <div className="mt-3 flex flex-col gap-2">
+                    <button
+                      type="button"
+                      onClick={requestGPS}
+                      disabled={gpsLoading}
+                      className="min-h-11 rounded-xl bg-bolt-500 px-4 text-sm font-semibold text-storm-950 disabled:opacity-60"
+                    >
+                      {gpsLoading ? 'Finding you…' : 'Use my location'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openSettings('places')}
+                      className="min-h-11 rounded-xl border border-storm-600 px-4 text-sm text-storm-100"
+                    >
+                      Search a city
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
 
             {isInitialLoading && (
               <div className="pointer-events-none absolute inset-0 z-[1010] flex items-end justify-center bg-gradient-to-t from-storm-950 via-storm-950/80 to-transparent px-4 pb-5">
@@ -508,157 +540,134 @@ export default function DashboardPage() {
                   <div className="mt-3 space-y-2">
                     <div className="h-3 w-full rounded bg-storm-700/70 animate-pulse" />
                     <div className="h-3 w-5/6 rounded bg-storm-700/70 animate-pulse" />
-                    <div className="h-3 w-2/3 rounded bg-storm-700/70 animate-pulse" />
                   </div>
                 </div>
               </div>
             )}
 
-            <div className="pointer-events-none absolute top-3 right-3 z-[1000] hidden items-center gap-2 rounded-xl border border-storm-600 px-3 py-1.5 shadow-card glass-card max-w-[calc(100vw-1.5rem)] sm:flex">
-              <span className="text-bolt-500 font-mono font-bold text-sm tabular-nums">
-                {effectiveSafetyStatus.strikeCountLast10min}
-              </span>
-              <span className="text-[10px] font-mono uppercase tracking-widest text-storm-400">
-                active / 10 min
-              </span>
-            </div>
-
-            <div className="pointer-events-none absolute left-3 top-3 z-[1000] hidden max-w-[calc(100vw-1.5rem)] rounded-xl border border-storm-600 px-3 py-2 shadow-card glass-card sm:block">
-              <div className="flex items-center gap-2 text-[10px] font-mono uppercase tracking-widest text-storm-300">
-                <span className="h-2 w-2 rounded-full bg-plasma-500" /> monitored point
+            {hasLocation && (
+              <div className="pointer-events-none absolute left-3 top-3 z-[1000] hidden max-w-[calc(100vw-1.5rem)] rounded-xl border border-storm-600 px-3 py-2 shadow-card glass-card sm:block">
+                <div className="flex max-w-full flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-storm-300">
+                  <span className="flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-plasma-500" /> your spot</span>
+                  <span className="flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-[#ff3333]" /> new strike</span>
+                  <span className="flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-[#8aa0c8]" /> older strike</span>
+                  <span className="flex items-center gap-1"><span className="h-0.5 w-3 bg-[#ff9f43]" /> storm path</span>
+                </div>
               </div>
-              <div className="mt-2 flex max-w-full flex-wrap items-center gap-x-3 gap-y-1 text-[10px] font-mono text-storm-400">
-                <span className="flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-[#ff3333]" /> fresh strike</span>
-                <span className="flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-[#8aa0c8]" /> aging strike</span>
-              </div>
-            </div>
+            )}
 
-            <div className="pointer-events-none absolute bottom-3 left-3 z-[1000] hidden max-w-[calc(50vw-1.5rem)] text-[9px] font-mono text-storm-500 [text-shadow:0_1px_10px_rgba(0,0,0,0.9)] sm:block">
-              Preview feed · Not for safety-critical decisions
-            </div>
-
-            <div className="pointer-events-none absolute bottom-3 right-3 z-[1000] hidden max-w-[calc(50vw-1.5rem)] text-right text-[9px] font-mono text-storm-500 [text-shadow:0_1px_10px_rgba(0,0,0,0.9)] sm:block">
-              Leaflet | OpenStreetMap contributors
+            <div className="pointer-events-none absolute bottom-3 left-3 z-[1000] hidden max-w-[calc(50vw-1.5rem)] text-[10px] text-storm-500 [text-shadow:0_1px_10px_rgba(0,0,0,0.9)] sm:block">
+              Preview · Not for safety-critical decisions
             </div>
           </div>
 
+          {/* Phone layout: safety card first, the rest behind "More details" */}
           <div className="sticky bottom-0 z-30 flex flex-col gap-3 rounded-t-3xl border-t border-storm-700 bg-storm-950/98 px-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] pt-3 shadow-[0_-12px_40px_rgba(0,0,0,0.45)] backdrop-blur-lg lg:hidden">
-            <div className="flex items-center justify-between rounded-xl border border-storm-700 bg-storm-900/50 px-3 py-2">
-              <div>
-                <div className="text-[10px] font-mono uppercase tracking-widest text-storm-400">Mobile view</div>
-                <div className="text-xs text-storm-300">{mobileFocusMode ? 'Focus mode on' : 'Full mode'}</div>
-              </div>
-              <div className="flex items-center rounded-lg border border-storm-700 overflow-hidden">
-                <button
-                  type="button"
-                  onClick={() => setFocusMode(true)}
-                  aria-pressed={mobileFocusMode}
-                  aria-label="Enable focus mode"
-                  className={`min-h-10 px-4 py-2 text-[11px] font-mono uppercase tracking-wider focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bolt-500 transition-colors ${
-                    mobileFocusMode ? 'bg-bolt-500 text-storm-950' : 'text-storm-300 bg-transparent'
-                  }`}
-                >
-                  Focus
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setFocusMode(false)}
-                  aria-pressed={!mobileFocusMode}
-                  aria-label="Enable full mode"
-                  className={`min-h-10 px-4 py-2 text-[11px] font-mono uppercase tracking-wider focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bolt-500 transition-colors ${
-                    mobileFocusMode ? 'text-storm-300 bg-transparent' : 'bg-storm-700 text-storm-50'
-                  }`}
-                >
-                  Full
-                </button>
-              </div>
-            </div>
+            {heroCard}
 
-            {!mobileFocusMode && (
-              <MapStrikeInspector
-                strike={selectedStrike}
-                monitored={alertConfig.monitored}
-                onClose={() => setSelectedStrikeId(null)}
-              />
+            {hasLocation && (
+              <button
+                type="button"
+                onClick={() => updatePreferences({ showMoreDetails: !showMore })}
+                aria-expanded={showMore}
+                className="flex min-h-11 items-center justify-center gap-1.5 rounded-xl border border-storm-700 text-sm text-storm-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bolt-500"
+              >
+                {showMore ? 'Fewer details' : 'More details'}
+                <ChevronDownIcon className={`h-4 w-4 transition-transform ${showMore ? 'rotate-180' : ''}`} />
+              </button>
             )}
 
-            {!mobileFocusMode && <ThunderETAPanel etas={thunderETAs} dataLimited={effectiveSafetyStatus.dataLimited} />}
-
-            <SafetyRadiusPanel
-              status={effectiveSafetyStatus}
-              alertConfig={alertConfig}
-              regionalAlertText={regionalAlertText}
-              riskDriver={riskDriver}
-              riskNowcast={riskNowcast}
-            />
-
-            {!mobileFocusMode && (
-              <StrikeStatsPanel
-                strikes={strikes}
-                isLive={isLive}
-                feedStatus={feedStatus}
-                feedMeta={feedMeta}
-                onExpandRadius={handleExpandRadius}
-                canExpandRadius={canExpandRadius}
-              />
-            )}
-
-            {!mobileFocusMode && (
-              <details className="rounded-2xl border border-storm-700 bg-storm-900/35 px-3 py-2">
-                <summary className="cursor-pointer list-none rounded-md px-1 py-1.5 text-[10px] font-mono uppercase tracking-widest text-storm-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bolt-500">
-                  Feed Diagnostics
-                </summary>
-                <div className="mt-2">{feedDiagnostics}</div>
-              </details>
+            {hasLocation && showMore && (
+              <>
+                <MapStrikeInspector
+                  strike={selectedStrike}
+                  monitored={alertConfig.monitored}
+                  onClose={() => setSelectedStrikeId(null)}
+                />
+                <ThunderETAPanel etas={thunderETAs} dataLimited={effectiveSafetyStatus.dataLimited} />
+                <SafetyRadiusPanel
+                  status={effectiveSafetyStatus}
+                  alertConfig={alertConfig}
+                  regionalAlertText={regionalAlertText}
+                  riskDriver={preferences.showTechnicalDetails ? riskDriver : null}
+                />
+                <StrikeStatsPanel
+                  strikes={strikes}
+                  isLive={isLive}
+                  feedStatus={feedStatus}
+                  feedMeta={feedMeta}
+                  onExpandRadius={handleExpandRadius}
+                  canExpandRadius={canExpandRadius}
+                />
+                {preferences.showTechnicalDetails && technicalDetails}
+              </>
             )}
           </div>
         </div>
 
         <aside className="hidden flex-shrink-0 overflow-y-auto border-storm-700 bg-storm-950 p-3 lg:block lg:w-80 lg:border-l xl:w-96">
           <div className="space-y-4">
-            <MapStrikeInspector
-              strike={selectedStrike}
-              monitored={alertConfig.monitored}
-              onClose={() => setSelectedStrikeId(null)}
-            />
+            {heroCard}
 
-            <CollapsibleSection title="Safety Status" defaultOpen>
-              <SafetyRadiusPanel
-                status={effectiveSafetyStatus}
-                alertConfig={alertConfig}
-                regionalAlertText={regionalAlertText}
-                riskDriver={riskDriver}
-                riskNowcast={riskNowcast}
-              />
-            </CollapsibleSection>
+            {hasLocation && (
+              <>
+                <MapStrikeInspector
+                  strike={selectedStrike}
+                  monitored={alertConfig.monitored}
+                  onClose={() => setSelectedStrikeId(null)}
+                />
 
-            <CollapsibleSection title="Thunder ETA" defaultOpen>
-              <ThunderETAPanel etas={thunderETAs} dataLimited={effectiveSafetyStatus.dataLimited} />
-            </CollapsibleSection>
+                <CollapsibleSection title="Safety rings" defaultOpen>
+                  <SafetyRadiusPanel
+                    status={effectiveSafetyStatus}
+                    alertConfig={alertConfig}
+                    regionalAlertText={regionalAlertText}
+                    riskDriver={preferences.showTechnicalDetails ? riskDriver : null}
+                  />
+                </CollapsibleSection>
 
-            <CollapsibleSection title="Strike Feed" defaultOpen={false}>
-              <StrikeStatsPanel
-                strikes={strikes}
-                isLive={isLive}
-                feedStatus={feedStatus}
-                feedMeta={feedMeta}
-                onExpandRadius={handleExpandRadius}
-                canExpandRadius={canExpandRadius}
-              />
-            </CollapsibleSection>
+                <CollapsibleSection title="Thunder ETA" defaultOpen>
+                  <ThunderETAPanel etas={thunderETAs} dataLimited={effectiveSafetyStatus.dataLimited} />
+                </CollapsibleSection>
 
-            {feedDiagnostics}
+                <CollapsibleSection title="Strike feed" defaultOpen={false}>
+                  <StrikeStatsPanel
+                    strikes={strikes}
+                    isLive={isLive}
+                    feedStatus={feedStatus}
+                    feedMeta={feedMeta}
+                    onExpandRadius={handleExpandRadius}
+                    canExpandRadius={canExpandRadius}
+                  />
+                </CollapsibleSection>
 
-            <CollapsibleSection
-              title="Alert Configuration"
-              icon={<BellIcon className="w-3 h-3" />}
-              defaultOpen={false}
-            >
-              <AlertConfigPanel config={alertConfig} onSave={setAlertConfig} />
-            </CollapsibleSection>
+                {preferences.showTechnicalDetails && (
+                  <CollapsibleSection title="Technical details" defaultOpen>
+                    {technicalDetails}
+                  </CollapsibleSection>
+                )}
+              </>
+            )}
           </div>
         </aside>
       </div>
+
+      <SettingsSheet
+        open={settingsOpen}
+        focusSection={settingsSection}
+        onClose={closeSettings}
+        config={alertConfig}
+        onChangeConfig={setAlertConfig}
+        onTurnOnAlerts={turnOnAlerts}
+        onTestAlert={testAlert}
+        location={location}
+        hasLocation={hasLocation}
+        onSelectPlace={handleSelectPlace}
+        onUseGps={requestGPS}
+        gpsLoading={gpsLoading}
+        gpsError={gpsError}
+        technicalDetails={technicalDetails}
+      />
     </div>
   );
 }

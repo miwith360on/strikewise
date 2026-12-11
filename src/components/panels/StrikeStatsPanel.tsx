@@ -2,6 +2,8 @@ import { useMemo } from 'react';
 import type { FeedStatus, LightningFeedMeta, LightningStrike } from '@/services/lightning/types';
 import { BoltIcon } from '@/components/ui/Icons';
 import { Button } from '@/components/ui/Button';
+import { useUnits } from '@/services/settings/preferences';
+import { formatDistance } from '@/services/lightning/units';
 
 interface StrikeStatsPanelProps {
   strikes: LightningStrike[];
@@ -91,6 +93,7 @@ export function StrikeStatsPanel({
   onExpandRadius,
   canExpandRadius = false,
 }: StrikeStatsPanelProps) {
+  const unit = useUnits();
   const sorted = useMemo(() => [...strikes].sort((a, b) => b.timestamp - a.timestamp), [strikes]);
   const recent = useMemo(() => sorted.slice(0, 5), [sorted]);
   const latestStrike = sorted[0] ?? null;
@@ -112,7 +115,7 @@ export function StrikeStatsPanel({
   const { rate, trend } = useMemo(() => computeStrikeRate(strikes), [strikes]);
   const trendIcon = trend === 'rising' ? '↑' : trend === 'falling' ? '↓' : '→';
   const trendColor = trend === 'rising' ? 'text-red-400' : trend === 'falling' ? 'text-green-400' : 'text-storm-400';
-  const closestLabel = feedMeta?.closestStrikeKm != null ? `${feedMeta.closestStrikeKm.toFixed(1)} km` : '—';
+  const closestLabel = feedMeta?.closestStrikeKm != null ? formatDistance(feedMeta.closestStrikeKm, unit) : '—';
   const latestLabel = feedMeta?.latestStrikeAgeSeconds != null
     ? formatSecondsAgo(feedMeta.latestStrikeAgeSeconds)
     : latestStrike

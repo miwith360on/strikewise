@@ -15,7 +15,7 @@ export default defineConfig(({ mode }) => {
         manifest: {
           name: 'Strikewise — Lightning Intelligence',
           short_name: 'Strikewise',
-          description: 'Real-time lightning tracking and storm prediction',
+          description: 'Real-time lightning tracking and safety alerts',
           start_url: '/',
           display: 'standalone',
           background_color: '#07080d',
@@ -33,6 +33,7 @@ export default defineConfig(({ mode }) => {
           cleanupOutdatedCaches: true,
           clientsClaim: true,
           skipWaiting: true,
+          importScripts: ['/notification-sw.js'],
           globPatterns: ['**/*.{js,css,html,svg,png,ico}'],
           runtimeCaching: [
             {

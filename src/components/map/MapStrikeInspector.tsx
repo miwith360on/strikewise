@@ -2,6 +2,8 @@ import type { LightningStrike, MonitoredLocation } from '@/services/lightning/ty
 import { haversineKm } from '@/services/lightning/geo';
 import { BoltIcon, ClockIcon, LocationIcon } from '@/components/ui/Icons';
 import { MAX_AUDIBLE_KM } from '@/services/lightning/insights';
+import { useUnits } from '@/services/settings/preferences';
+import { formatDistance } from '@/services/lightning/units';
 
 const SOUND_SPEED_KM_S = 0.343;
 
@@ -49,6 +51,7 @@ interface MapStrikeInspectorProps {
 }
 
 export function MapStrikeInspector({ strike, monitored, onClose }: MapStrikeInspectorProps) {
+  const unit = useUnits();
   if (!strike) {
     return (
       <div className="glass-card border border-white/5 px-4 py-3 rounded-2xl w-full max-w-sm">
@@ -91,7 +94,7 @@ export function MapStrikeInspector({ strike, monitored, onClose }: MapStrikeInsp
       <div className="mt-4 grid grid-cols-2 gap-3 text-xs font-mono">
         <div className="rounded-xl bg-storm-800/70 px-3 py-2">
           <div className="text-storm-500 uppercase tracking-widest">Distance</div>
-          <div className="mt-1 text-storm-100 text-sm">{distanceKm.toFixed(1)} km</div>
+          <div className="mt-1 text-storm-100 text-sm">{formatDistance(distanceKm, unit)}</div>
         </div>
         <div className="rounded-xl bg-storm-800/70 px-3 py-2">
           <div className="text-storm-500 uppercase tracking-widest">Thunder ETA</div>
