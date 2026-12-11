@@ -8,16 +8,19 @@
  * - Filters strikes to a radius around the monitored point
  * - Keeps a rolling in-memory buffer (default 10 min) so the
  *   frontend history survives page refreshes
- * - Auto-reconnects and rotates across ws1 / ws7 / ws8
+ * - Auto-reconnects. A server that was working is retried first;
+ *   a server that fails to connect is skipped for a while and the
+ *   next one in the list is used
  *
  * License note: Blitzortung data is for NON-COMMERCIAL use.
  */
 
 const WebSocket = require('ws');
 
+// ws7 was removed in Dec 2026: its certificate only covers maps.blitzortung.org,
+// so every connection to it failed and left a gap in the feed.
 const SERVERS = [
   'wss://ws1.blitzortung.org:443/',
-  'wss://ws7.blitzortung.org:443/',
   'wss://ws8.blitzortung.org:443/',
 ];
 
@@ -27,6 +30,12 @@ const DEFAULTS = {
   staleMs: 90_000,
   reconnectBaseMs: 2_000,
   reconnectMaxMs: 60_000,
+  // A connection that stayed up this long counts as healthy: when it closes we
+  // reconnect to the same server right away instead of moving on.
+  healthyAfterMs: 60_000,
+  // A server that fails to connect is skipped for this long.
+  failedServerCooldownMs: 30 * 60_000,
+  pingIntervalMs: 30_000,
 };
 
 function isFiniteLatitude(value) {
@@ -83,7 +92,12 @@ class BlitzortungProvider {
     this.onStrike = opts.onStrike || null;
 
     this.ws = null;
+    this.servers = Array.isArray(opts.servers) && opts.servers.length ? opts.servers : SERVERS;
     this.serverIdx = 0;
+    this.serverFailedAt = new Map();
+    this.pingTimer = null;
+    this.forceRotate = false;
+    this.WebSocketImpl = opts.WebSocketImpl || WebSocket;
     this.reconnectMs = this.cfg.reconnectBaseMs;
     this.reconnectTimer = null;
     this.pruneTimer = null;
@@ -111,7 +125,9 @@ class BlitzortungProvider {
     clearTimeout(this.reconnectTimer);
     clearInterval(this.pruneTimer);
     clearInterval(this.watchdogTimer);
+    clearInterval(this.pingTimer);
     this.watchdogTimer = null;
+    this.pingTimer = null;
     if (this.ws) {
       this.ws.removeAllListeners();
       try {
@@ -144,6 +160,8 @@ class BlitzortungProvider {
     const silentForMs = Date.now() - this.lastMessageAt;
     if (silentForMs <= this.cfg.staleMs) return;
 
+    // Connected but silent: move on to another server.
+    this.forceRotate = true;
     try {
       this.ws.close();
     } catch (_) {
@@ -151,22 +169,56 @@ class BlitzortungProvider {
     }
   }
 
+  _pickServer() {
+    const now = Date.now();
+    for (let i = 0; i < this.servers.length; i++) {
+      const idx = (this.serverIdx + i) % this.servers.length;
+      const failedAt = this.serverFailedAt.get(this.servers[idx]);
+      if (!failedAt || now - failedAt > this.cfg.failedServerCooldownMs) {
+        this.serverIdx = idx;
+        return this.servers[idx];
+      }
+    }
+    // Every server failed recently: try the next one anyway rather than giving up.
+    this.serverIdx = (this.serverIdx + 1) % this.servers.length;
+    return this.servers[this.serverIdx];
+  }
+
   _connect() {
     if (this.stopped) return;
 
-    const url = SERVERS[this.serverIdx % SERVERS.length];
-    this.ws = new WebSocket(url, {
+    const url = this._pickServer();
+    const ws = new this.WebSocketImpl(url, {
       headers: { Origin: 'https://www.blitzortung.org' },
     });
+    this.ws = ws;
 
-    this.ws.on('open', () => {
-      this.connectedAt = Date.now();
-      this.reconnectMs = this.cfg.reconnectBaseMs;
-      this.ws.send(JSON.stringify({ a: 111 }));
+    let openedAt = 0;
+    let lastError = null;
+    let done = false;
+
+    ws.on('open', () => {
+      if (this.ws !== ws) return;
+      openedAt = Date.now();
+      this.connectedAt = openedAt;
+      this.serverFailedAt.delete(url);
+      ws.send(JSON.stringify({ a: 111 }));
       console.log(`[blitzortung] connected to ${url}`);
+
+      clearInterval(this.pingTimer);
+      this.pingTimer = setInterval(() => {
+        if (this.ws === ws && ws.readyState === WebSocket.OPEN) {
+          try {
+            ws.ping();
+          } catch (_) {
+            // noop
+          }
+        }
+      }, this.cfg.pingIntervalMs);
     });
 
-    this.ws.on('message', (raw) => {
+    ws.on('message', (raw) => {
+      if (this.ws !== ws) return;
       this.lastMessageAt = Date.now();
       let payload;
       try {
@@ -177,23 +229,53 @@ class BlitzortungProvider {
       this._handleStrike(payload);
     });
 
-    const scheduleReconnect = (why) => {
-      if (this.stopped) return;
-      console.warn(`[blitzortung] ${why} - reconnecting in ${this.reconnectMs}ms`);
-      this.serverIdx++;
+    // 'error' is normally followed by 'close'. Handle each socket's end exactly
+    // once, so one failure schedules one reconnect.
+    const finish = () => {
+      if (done) return;
+      done = true;
+      if (this.ws === ws) clearInterval(this.pingTimer);
+      if (this.stopped || this.ws !== ws) return;
+
+      const upMs = openedAt ? Date.now() - openedAt : 0;
+      const healthy = Boolean(openedAt) && upMs >= this.cfg.healthyAfterMs && !this.forceRotate;
+      this.forceRotate = false;
+      if (healthy) {
+        // The server ended a good connection (Blitzortung does this every few
+        // minutes). Go straight back to the same server.
+        this.reconnectMs = this.cfg.reconnectBaseMs;
+        console.log(
+          `[blitzortung] ${url} closed after ${Math.round(upMs / 1000)}s - reconnecting in ${this.reconnectMs}ms`,
+        );
+      } else {
+        // Could not connect, or the connection died right away: skip this server for a while.
+        this.serverFailedAt.set(url, Date.now());
+        this.serverIdx = (this.serverIdx + 1) % this.servers.length;
+        const why = lastError
+          ? `error: ${lastError.message || lastError.code || 'unknown'}`
+          : openedAt
+            ? `closed after ${Math.round(upMs / 1000)}s`
+            : 'closed before connecting';
+        console.warn(`[blitzortung] ${url} ${why} - reconnecting in ${this.reconnectMs}ms`);
+      }
+
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = setTimeout(() => this._connect(), this.reconnectMs);
-      this.reconnectMs = Math.min(this.reconnectMs * 2, this.cfg.reconnectMaxMs);
+      if (!healthy) {
+        this.reconnectMs = Math.min(this.reconnectMs * 2, this.cfg.reconnectMaxMs);
+      }
     };
 
-    this.ws.on('close', () => scheduleReconnect('socket closed'));
-    this.ws.on('error', (err) => {
-      scheduleReconnect(`socket error: ${err.message}`);
+    ws.on('close', finish);
+    ws.on('error', (err) => {
+      lastError = err;
       try {
-        this.ws.close();
+        ws.terminate();
       } catch (_) {
         // noop
       }
+      // ws emits 'close' after 'error'; finish() here too in case it doesn't.
+      setImmediate(finish);
     });
   }
 
